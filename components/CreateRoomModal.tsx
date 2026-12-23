@@ -3,8 +3,9 @@
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { Language, CEFRLevel, LANGUAGE_FLAGS } from "@/enums";
+import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/env";
 import { createRoomSchema, CreateRoomInput } from "@/schemas";
-import { useUIStore, useAuthStore } from "@/stores";
+import { useUIStore } from "@/stores";
 import { useRooms } from "@/hooks";
 import { PlusCircle, Radio, Sparkles } from "lucide-react";
 import { MotionButton } from "./motion/MotionButton";
@@ -16,7 +17,6 @@ export function CreateRoomModal() {
   const closeCreateModal = useUIStore((s) => s.closeCreateModal);
 
   const { createRoom } = useRooms();
-  const user = useAuthStore((s) => s.user);
 
   const {
     register,
@@ -30,17 +30,28 @@ export function CreateRoomModal() {
       title: "",
       language: Language.ENGLISH,
       cefrLevel: CEFRLevel.ANY,
-      maxSlots: 5,
+      maxSlots: ROOM_DEFAULT_MAX_PARTICIPANTS,
       topicTag: "Casual & Life",
       isBeginnerFriendly: true,
     },
   });
 
   useEffect(() => {
-    if (initialTopic) {
-      setValue("title", initialTopic);
+    if (!isCreateOpen) {
+      reset({
+        title: "",
+        language: Language.ENGLISH,
+        cefrLevel: CEFRLevel.ANY,
+        maxSlots: ROOM_DEFAULT_MAX_PARTICIPANTS,
+        topicTag: "Casual & Life",
+        isBeginnerFriendly: true,
+      });
+      return;
     }
-  }, [initialTopic, setValue]);
+    if (initialTopic) {
+      setValue("title", initialTopic, { shouldValidate: false });
+    }
+  }, [isCreateOpen, initialTopic, setValue, reset]);
 
   const onSubmit = async (data: CreateRoomInput) => {
     const validation = createRoomSchema.safeParse(data);
@@ -49,23 +60,20 @@ export function CreateRoomModal() {
       return;
     }
 
-    const hostUser = user || {
-      id: "p-host-1",
-      name: "Alex Miller",
-      avatarUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-      location: "San Francisco, CA",
-      nativeLanguage: "English",
-      learningLanguage: "Spanish",
-      isVerified: true,
-      cefrPortfolio: { English: CEFRLevel.NATIVE },
-      karma: 142,
-      hoursSpoken: 38.5,
-      streak: 18,
-    };
-
-    await createRoom(validation.data, hostUser);
-    closeCreateModal();
-    reset();
+    try {
+      await createRoom(validation.data);
+      closeCreateModal();
+      reset({
+        title: "",
+        language: Language.ENGLISH,
+        cefrLevel: CEFRLevel.ANY,
+        maxSlots: ROOM_DEFAULT_MAX_PARTICIPANTS,
+        topicTag: "Casual & Life",
+        isBeginnerFriendly: true,
+      });
+    } catch {
+      // Keep modal open so the user can retry; toast surfaced by createRoom
+    }
   };
 
   const currentMaxSlots = watch("maxSlots");
@@ -77,7 +85,7 @@ export function CreateRoomModal() {
       isOpen={isCreateOpen}
       onClose={closeCreateModal}
       title="Create a New Voice Room"
-      subtitle="React Hook Form + Zod v4 validated"
+      subtitle="Configure your live voice room"
       icon={<PlusCircle className="w-5 h-5" />}
       maxWidth="max-w-lg sm:max-w-xl"
       bodyClassName="flex flex-col flex-1 min-h-0 overflow-hidden"
@@ -144,20 +152,33 @@ export function CreateRoomModal() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="bg-[#1a2027] p-3 rounded-xl border border-[#2a3340]">
               <label className="block text-xs font-semibold text-[#dde3ed] mb-1.5">
-                Max Speakers: <span className="text-[#22c55e] font-bold">{currentMaxSlots}</span>
+                Max Participants:{" "}
+                <span className="text-[#22c55e] font-bold">{currentMaxSlots}</span>
+                <span className="text-[#94a3b8] font-normal text-[11px]">
+                  {" "}
+                  / {ROOM_DEFAULT_MAX_PARTICIPANTS} max
+                </span>
               </label>
               <input
                 type="range"
-                min="2"
-                max="8"
+                min={2}
+                max={ROOM_DEFAULT_MAX_PARTICIPANTS}
                 {...register("maxSlots", { valueAsNumber: true })}
                 className="w-full accent-[#22c55e] cursor-pointer mt-1"
               />
               <div className="flex justify-between text-[10px] text-[#94a3b8] mt-1">
                 <span>2 (Pair)</span>
-                <span>5 (Standard)</span>
-                <span>8 (Group)</span>
+                <span>{ROOM_DEFAULT_MAX_PARTICIPANTS} (P2P Max)</span>
               </div>
+              <p className="text-[10px] text-[#94a3b8] mt-1.5 leading-snug">
+                Peer-to-peer mesh capped at {ROOM_DEFAULT_MAX_PARTICIPANTS} participants for reliable audio quality.
+              </p>
+              {errors.maxSlots && (
+                <span className="text-[11px] text-[#ef4444] mt-1 block">
+                  {errors.maxSlots.message ||
+                    `Participants must be between 2 and ${ROOM_DEFAULT_MAX_PARTICIPANTS}.`}
+                </span>
+              )}
             </div>
 
             <div>

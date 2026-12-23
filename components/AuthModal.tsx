@@ -161,7 +161,7 @@ export function AuthModal() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Alex Miller"
+                  placeholder="e.g. Alex"
                   className="w-full bg-[#161c23] border border-[#2a3340] rounded-xl pl-9 pr-3.5 py-2.5 text-sm text-[#dde3ed] placeholder:text-[#94a3b8]/60 focus:border-[#22c55e] focus:outline-none transition-colors"
                 />
               </div>

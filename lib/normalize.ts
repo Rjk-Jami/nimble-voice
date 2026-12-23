@@ -1,5 +1,6 @@
 import { VoiceRoom, Participant, User, ChatMessage } from "@/types";
 import { Language, CEFRLevel, RoomStatus, LANGUAGE_FLAGS } from "@/enums";
+import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/env";
 
 /**
  * Normalizes user objects coming from either the Go backend (snake_case)
@@ -8,7 +9,7 @@ import { Language, CEFRLevel, RoomStatus, LANGUAGE_FLAGS } from "@/enums";
 export function normalizeUser(raw: any): User {
   if (!raw) {
     return {
-      id: "usr_guest",
+      id: "",
       name: "Learner",
       nativeLanguage: "English",
       learningLanguage: "Spanish",
@@ -21,7 +22,7 @@ export function normalizeUser(raw: any): User {
   }
 
   return {
-    id: raw.id || raw.userId || raw.user_id || `usr_${Date.now()}`,
+    id: String(raw.id ?? raw.userId ?? raw.user_id ?? ""),
     name: raw.name || "Learner",
     avatarUrl: raw.avatarUrl || raw.avatar_url || raw.avatar,
     location: raw.location || "Global",
@@ -44,35 +45,39 @@ export function normalizeUser(raw: any): User {
  */
 export function normalizeParticipant(raw: any): Participant {
   if (!raw || typeof raw !== "object") {
-    const fallback = normalizeUser(null);
-    return {
-      ...fallback,
-      isHost: false,
-      isSpeaking: false,
-      isMuted: false,
-      isDeafened: false,
-      handRaised: false,
-      isScreenSharing: false,
-      audioLevel: 0,
-    };
+    throw new Error("Cannot normalize invalid participant payload");
   }
 
   const userObj = raw.participant || raw.user || raw;
   const voice = raw.voiceState || raw.participant || raw;
   const baseUser = normalizeUser(userObj);
-  const id = raw.userId || raw.user_id || userObj.id || raw.id || baseUser.id;
+
+  // Strictly prioritize persistent user identity over join-row CUID (raw.id)
+  const id =
+    raw.userId ??
+    raw.user_id ??
+    userObj?.userId ??
+    userObj?.user_id ??
+    userObj?.id ??
+    raw.id ??
+    baseUser.id;
+
+  if (!id || !String(id).trim()) {
+    throw new Error("Cannot normalize participant payload without a valid userId");
+  }
+
   const peerId =
     raw.socketId ??
     raw.socket_id ??
-    userObj.socketId ??
-    userObj.socket_id ??
+    userObj?.socketId ??
+    userObj?.socket_id ??
     raw.peerId ??
     raw.peer_id;
 
   return {
     ...baseUser,
-    id,
-    isHost: !!(userObj.isHost ?? userObj.is_host ?? raw.isHost ?? raw.is_host),
+    id: String(id),
+    isHost: !!(userObj?.isHost ?? userObj?.is_host ?? raw.isHost ?? raw.is_host),
     isSpeaking: !!(
       voice.isSpeaking ??
       voice.is_speaking ??
@@ -112,32 +117,45 @@ export function normalizeParticipant(raw: any): Participant {
  * Normalizes voice room objects from Go GORM entities into client-compatible VoiceRoom models.
  */
 export function normalizeRoom(raw: any): VoiceRoom {
-  if (!raw) return raw;
+  if (!raw || typeof raw !== "object") {
+    throw new Error("Cannot normalize invalid room payload");
+  }
+
+  const roomId = raw.id ?? raw.roomId ?? raw.room_id;
+  if (!roomId || !String(roomId).trim()) {
+    throw new Error("Cannot normalize room payload without a valid backend room ID");
+  }
 
   const lang = (raw.language || "English") as Language;
   const flag = raw.flag || LANGUAGE_FLAGS[lang] || "🌐";
   const cefr = (raw.cefrLevel || raw.cefr_level || CEFRLevel.ANY) as CEFRLevel;
-  const maxSlots = Number(raw.maxSlots ?? raw.max_slots ?? raw.maxParticipants ?? 5);
+  const rawMaxSlots = Number(raw.maxSlots ?? raw.max_slots ?? raw.maxParticipants);
+  const maxSlots =
+    Number.isFinite(rawMaxSlots) && rawMaxSlots > 0
+      ? rawMaxSlots
+      : ROOM_DEFAULT_MAX_PARTICIPANTS;
   const currentSlots = Number(raw.currentSlots ?? raw.current_slots ?? (Array.isArray(raw.participants) ? raw.participants.length : 1));
 
-  const host = raw.host ? normalizeUser(raw.host) : {
-    id: "usr_host",
-    name: "Host",
-    nativeLanguage: lang,
-    learningLanguage: "English",
-    isVerified: true,
-    cefrPortfolio: {},
-    karma: 100,
-    hoursSpoken: 20,
-    streak: 5,
-  };
+  const host: User = raw.host
+    ? normalizeUser(raw.host)
+    : {
+        id: String(raw.hostId ?? raw.host_id ?? ""),
+        name: "Host",
+        nativeLanguage: lang,
+        learningLanguage: "English",
+        isVerified: false,
+        cefrPortfolio: {},
+        karma: 0,
+        hoursSpoken: 0,
+        streak: 1,
+      };
 
   const participants = Array.isArray(raw.participants)
     ? raw.participants.map(normalizeParticipant)
     : [];
 
   return {
-    id: String(raw.id || raw.roomId || raw.room_id || `room_${Date.now()}`),
+    id: String(roomId),
     title: raw.title || "Voice Lounge",
     topic: raw.topic || raw.title || "Casual Chat",
     language: lang,

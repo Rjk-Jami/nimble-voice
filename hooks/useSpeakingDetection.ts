@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { getSharedAudioContext } from "@/lib/audio-context";
 import { useVoiceStore } from "@/stores";
 
 interface UseSpeakingDetectionOptions {
@@ -25,21 +26,27 @@ export function useSpeakingDetection(
 
   const [volume, setVolume] = useState<number>(0);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
-  const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const isMuted = useVoiceStore((s) => s.isMuted);
 
   const cleanupAudio = useCallback(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    if (sourceRef.current) sourceRef.current.disconnect();
-    if (analyserRef.current) analyserRef.current.disconnect();
-    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
-      audioContextRef.current.close().catch(() => {});
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
     }
-    audioContextRef.current = null;
+    if (sourceRef.current) {
+      try {
+        sourceRef.current.disconnect();
+      } catch {}
+    }
+    if (analyserRef.current) {
+      try {
+        analyserRef.current.disconnect();
+      } catch {}
+    }
     analyserRef.current = null;
     sourceRef.current = null;
     setVolume(0);
@@ -53,10 +60,9 @@ export function useSpeakingDetection(
     }
 
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
+      const audioContext = getSharedAudioContext();
+      if (!audioContext) return;
 
-      const audioContext = new AudioCtx();
       const analyser = audioContext.createAnalyser();
       analyser.fftSize = fftSize;
       analyser.smoothingTimeConstant = 0.5;
@@ -64,14 +70,13 @@ export function useSpeakingDetection(
       const source = audioContext.createMediaStreamSource(stream);
       source.connect(analyser);
 
-      audioContextRef.current = audioContext;
       analyserRef.current = analyser;
       sourceRef.current = source;
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
       intervalRef.current = setInterval(() => {
-        if (!analyserRef.current) return;
+        if (!analyserRef.current || audioContext.state === "closed") return;
         analyserRef.current.getByteFrequencyData(dataArray);
 
         let sum = 0;

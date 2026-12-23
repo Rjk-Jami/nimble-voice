@@ -1,14 +1,16 @@
 "use client";
 
-import { CEFRLevel, Language, LANGUAGE_FLAGS, RoomStatus } from "@/enums";
+import { Language, RoomStatus } from "@/enums";
 import { API_PATHS } from "@/lib/apiPaths";
 import { apiClient } from "@/lib/axios";
-import { normalizeRoom, normalizeUser } from "@/lib/normalize";
+import { normalizeParticipant, normalizeRoom } from "@/lib/normalize";
 import { CreateRoomInput } from "@/schemas";
 import { useAuthStore, useLobbyStore, useRoomStore } from "@/stores";
+import { ensureGuestToken, getStoredAuthToken } from "@/stores/useAuthStore";
 import { VoiceRoom } from "@/types";
 import { useEffect, useMemo } from "react";
 import useSWR from "swr";
+import { toast } from "sonner";
 import { socketService } from "@/lib/socket";
 import type {
   PresenceDTO,
@@ -67,8 +69,22 @@ export function useRooms() {
 
   // 2. Real-time Socket.IO global presence and lobby room state updates
   useEffect(() => {
-    socketService.connect();
-    socketService.joinLobby().catch(() => { });
+    let active = true;
+
+    const connectAndSubscribe = async () => {
+      const token =
+        getStoredAuthToken() ||
+        (await ensureGuestToken({
+          name: useAuthStore.getState().user?.name || "Guest Learner",
+          nativeLanguage: useAuthStore.getState().user?.nativeLanguage || "English",
+          learningLanguage: useAuthStore.getState().user?.learningLanguage || "Spanish",
+        }));
+      if (!active || !token) return;
+      socketService.connect();
+      socketService.joinLobby().catch(() => { });
+    };
+
+    void connectAndSubscribe();
 
     const handlePresence = (payload: PresenceDTO) => {
       if (payload && typeof payload.onlineCount === "number") {
@@ -158,6 +174,7 @@ export function useRooms() {
     ];
 
     return () => {
+      active = false;
       unsubs.forEach((unsub) => unsub());
       socketService.leaveLobby().catch(() => { });
     };
@@ -215,153 +232,163 @@ export function useRooms() {
     };
   }, [onlineCount, roomsList]);
 
-  // Helper to ensure guest JWT exists before calling protected endpoints
+  // Helper to ensure guest JWT exists before calling protected endpoints (deduped via useAuthStore)
   const ensureAuthToken = async () => {
     if (typeof window === "undefined") return null;
-    let token =
-      sessionStorage.getItem("nimble_guest_token") ||
-      localStorage.getItem("token") ||
-      localStorage.getItem("nimble_auth_token");
-    if (!token) {
-      try {
-        const guestRes: any = await apiClient.post(API_PATHS.AUTH.GUEST_LOGIN, {
-          name: user?.name || "Guest Learner",
-          nativeLanguage: user?.nativeLanguage || "English",
-          learningLanguage: user?.learningLanguage || "Spanish",
-        });
-        if (guestRes?.token) {
-          const safeToken = String(guestRes.token);
-          token = safeToken;
-          sessionStorage.setItem("nimble_guest_token", safeToken);
-          socketService.connect();
-          if (guestRes?.user) {
-            useAuthStore.setState({
-              user: normalizeUser(guestRes.user),
-              isAuthenticated: false,
-              isGuest: true,
-            });
-          }
-        }
-      } catch (err) {
-        console.warn("Guest session init notice:", err);
-      }
-    }
-    return token;
+    const existing = getStoredAuthToken();
+    if (existing) return existing;
+    return ensureGuestToken({
+      name: user?.name || "Guest Learner",
+      nativeLanguage: user?.nativeLanguage || "English",
+      learningLanguage: user?.learningLanguage || "Spanish",
+    });
   };
 
-  // Create room helper
-  const createRoom = async (input: CreateRoomInput, hostUser: any) => {
-    let levelLabel = "All Levels Welcome";
-    if (input.cefrLevel === CEFRLevel.A1 || input.cefrLevel === CEFRLevel.A2)
-      levelLabel = "Beginner Friendly";
-    else if (input.cefrLevel === CEFRLevel.B1 || input.cefrLevel === CEFRLevel.B2)
-      levelLabel = "Intermediate";
-    else if (input.cefrLevel === CEFRLevel.C1 || input.cefrLevel === CEFRLevel.C2)
-      levelLabel = "Advanced";
-    else if (input.cefrLevel === CEFRLevel.NATIVE) levelLabel = "Native Speakers";
-
-    const newRoom: VoiceRoom = {
-      id: `room-${Date.now()}`,
-      title: input.title.trim(),
-      topic: input.title.trim(),
-      language: input.language,
-      flag: LANGUAGE_FLAGS[input.language] || "🌐",
-      cefrLevel: input.cefrLevel,
-      levelLabel,
-      maxSlots: input.maxSlots,
-      currentSlots: 1,
-      tags: [input.topicTag],
-      status: RoomStatus.LIVE,
-      startedAt: new Date().toISOString(),
-      activeSinceMinutes: 1,
-      hasFreeSeats: true,
-      isBeginnerFriendly: input.isBeginnerFriendly,
-      hasNativeSpeaker: false,
-      isLive: true,
-      host: hostUser,
-      participants: [
-        {
-          ...hostUser,
-          isHost: true,
-          isSpeaking: false,
-          isMuted: false,
-          isDeafened: false,
-          handRaised: false,
-        },
-      ],
-      messages: [],
-    };
-
-    let createdRoom: VoiceRoom = newRoom;
-
-    // Persist to backend database via Go REST API
-    try {
-      await ensureAuthToken();
-      const res: any = await apiClient.post(API_PATHS.ROOMS.CREATE, input);
-      if (res?.room) {
-        const normalized = normalizeRoom(res.room);
-        createdRoom = {
-          ...normalized,
-          host: hostUser ? normalizeUser(hostUser) : normalized.host,
-          participants: [
-            {
-              ...(hostUser ? normalizeUser(hostUser) : normalized.host),
-              isHost: true,
-              isSpeaking: false,
-              isMuted: false,
-              isDeafened: false,
-              handRaised: false,
-            },
-          ],
-        };
-      }
-    } catch (err) {
-      console.warn("Backend room persistence notice:", err);
+  // Authoritative room creation: authenticate -> REST POST -> lobby upsert -> socket room.join ack -> enter stage
+  const createRoom = async (
+    input: CreateRoomInput,
+    _ignoredHostUser?: unknown
+  ): Promise<VoiceRoom> => {
+    void _ignoredHostUser;
+    const token = await ensureAuthToken();
+    if (!token) {
+      const err = new Error("Authentication required to create a room.");
+      toast.error(err.message);
+      throw err;
     }
 
-    // Bind LiveVoiceRoom / WebRTC / chat to the persisted DB room ID
-    applyRoomCreated(createdRoom);
-    setCurrentRoom(createdRoom);
-    joinRoomInStore(createdRoom, hostUser);
+    let rawRoom: any;
+    try {
+      const res: any = await apiClient.post(API_PATHS.ROOMS.CREATE, input);
+      rawRoom = res?.room ?? res;
+    } catch (err: any) {
+      const message =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        err?.message ||
+        "Failed to create room.";
+      toast.error(message);
+      throw err;
+    }
+
+    if (!rawRoom?.id) {
+      const err = new Error("Server did not return a valid room ID.");
+      toast.error(err.message);
+      throw err;
+    }
+
+    const canonicalRoom = normalizeRoom(rawRoom);
+    applyRoomCreated(canonicalRoom, rawRoom.version ?? 1);
+
+    let joinAck;
+    try {
+      joinAck = await socketService.joinRoom(canonicalRoom.id);
+    } catch (err: any) {
+      const message = err?.message || "Failed to join created room.";
+      toast.error(message);
+      throw new Error(message);
+    }
+
+    const snapshotParticipants = Array.isArray(joinAck?.snapshot?.peers)
+      ? joinAck.snapshot.peers.map(normalizeParticipant)
+      : canonicalRoom.participants;
+
+    const snapshotRoom: VoiceRoom = {
+      ...canonicalRoom,
+      participants:
+        snapshotParticipants.length > 0
+          ? snapshotParticipants
+          : canonicalRoom.participants,
+      currentSlots: Math.max(
+        canonicalRoom.currentSlots,
+        snapshotParticipants.length
+      ),
+    };
+
+    const currentUser = useAuthStore.getState().user;
+    setCurrentRoom(snapshotRoom);
+    joinRoomInStore(snapshotRoom, currentUser);
     mutate(
       (curr: any) => {
         if (curr && Array.isArray(curr.rooms)) {
           return {
             ...curr,
             rooms: [
-              createdRoom,
-              ...curr.rooms.filter((r: any) => r.id !== createdRoom.id),
+              snapshotRoom,
+              ...curr.rooms.filter((r: any) => r.id !== snapshotRoom.id),
             ],
           };
         }
         if (Array.isArray(curr)) {
           return [
-            createdRoom,
-            ...curr.filter((r: any) => r.id !== createdRoom.id),
+            snapshotRoom,
+            ...curr.filter((r: any) => r.id !== snapshotRoom.id),
           ];
         }
-        return { rooms: [createdRoom, ...roomsList] };
+        return { rooms: [snapshotRoom, ...roomsList] };
       },
       false
     );
 
-    return createdRoom;
+    return snapshotRoom;
   };
 
-  const joinRoom = async (room: VoiceRoom) => {
-    joinRoomInStore(room, user);
+  // Authoritative room join: authenticate -> REST POST /join (handles 404/409/423/401) -> socket room.join ack -> enter stage
+  const joinRoom = async (room: VoiceRoom): Promise<boolean> => {
+    const token = await ensureAuthToken();
+    if (!token) {
+      toast.error("Please sign in or try again to join this room.");
+      return false;
+    }
+
     try {
-      await ensureAuthToken();
       await apiClient.post(API_PATHS.ROOMS.JOIN(room.id));
     } catch (err: any) {
-      if (err?.response?.status === 404) {
-        console.info(
-          `[Room] Room ${room.id} is active in local audio mesh mode.`
-        );
+      const status = err?.response?.status;
+      if (status === 404) {
+        applyRoomDeleted(room.id);
+        toast.error("Room no longer exists.");
+      } else if (status === 423) {
+        toast.error("Room is locked by the host.");
+      } else if (status === 409) {
+        toast.error("Room is currently full.");
+      } else if (status === 401) {
+        toast.error("Session expired. Please retry joining.");
       } else {
-        console.warn("Backend room join notice:", err);
+        toast.error(
+          err?.response?.data?.message ||
+            err?.response?.data?.error ||
+            "Unable to join room."
+        );
       }
+      return false;
     }
+
+    let ack;
+    try {
+      ack = await socketService.joinRoom(room.id);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not connect to room session.");
+      return false;
+    }
+
+    const snapshotParticipants = Array.isArray(ack?.snapshot?.peers)
+      ? ack.snapshot.peers.map(normalizeParticipant)
+      : room.participants;
+
+    const authoritativeRoom: VoiceRoom = {
+      ...room,
+      participants:
+        snapshotParticipants.length > 0
+          ? snapshotParticipants
+          : room.participants,
+      currentSlots: Math.max(room.currentSlots, snapshotParticipants.length),
+    };
+
+    const currentUser = useAuthStore.getState().user;
+    setCurrentRoom(authoritativeRoom);
+    joinRoomInStore(authoritativeRoom, currentUser);
+    return true;
   };
 
   return {

@@ -56,6 +56,85 @@ function getInitialAuthState(): { user: User; isAuthenticated: boolean; isGuest:
 
 const initialAuth = getInitialAuthState();
 
+let guestTokenInFlight: Promise<string | null> | null = null;
+
+export function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return (
+      sessionStorage.getItem("nimble_guest_token") ||
+      localStorage.getItem("token") ||
+      localStorage.getItem("nimble_auth_token") ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureGuestToken(
+  preferredProfile?: {
+    name?: string;
+    nativeLanguage?: string;
+    learningLanguage?: string;
+  }
+): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const existing = getStoredAuthToken();
+  if (existing) return existing;
+  if (guestTokenInFlight) return guestTokenInFlight;
+
+  guestTokenInFlight = (async () => {
+    try {
+      const [{ apiClient }, { API_PATHS }] = await Promise.all([
+        import("@/lib/axios"),
+        import("@/constants/apiPaths"),
+      ]);
+      const stateUser = useAuthStore.getState().user;
+      const res: any = await apiClient.post(API_PATHS.AUTH.GUEST_LOGIN, {
+        name: preferredProfile?.name || stateUser?.name || "Guest Learner",
+        nativeLanguage:
+          preferredProfile?.nativeLanguage ||
+          stateUser?.nativeLanguage ||
+          "English",
+        learningLanguage:
+          preferredProfile?.learningLanguage ||
+          stateUser?.learningLanguage ||
+          "Spanish",
+      });
+      if (res?.token) {
+        const safeToken = String(res.token);
+        sessionStorage.setItem("nimble_guest_token", safeToken);
+        setPresenceAuthenticated(true);
+        if (res?.user) {
+          const { normalizeUser } = await import("@/lib/normalize");
+          const normalized = normalizeUser(res.user);
+          try {
+            sessionStorage.setItem("nimble_voice_guest", JSON.stringify(normalized));
+          } catch {}
+          useAuthStore.setState({
+            user: normalized,
+            isAuthenticated: false,
+            isGuest: true,
+          });
+        }
+        import("@/lib/socket").then(({ socketService }) => {
+          socketService.connect();
+        });
+        return safeToken;
+      }
+      return null;
+    } catch (err) {
+      console.warn("Guest login initialization failed:", err);
+      return null;
+    } finally {
+      guestTokenInFlight = null;
+    }
+  })();
+
+  return guestTokenInFlight;
+}
+
 export const useAuthStore = create<AuthState>((set) => ({
   user: initialAuth.user,
   isAuthenticated: initialAuth.isAuthenticated,
@@ -116,36 +195,39 @@ export const useAuthStore = create<AuthState>((set) => ({
 
       if (token) {
         setPresenceAuthenticated(true);
+        // Reconcile any legacy client-generated guest ID (userYYYYMMDD###) with the backend CUID
+        if (/^user\d{11}$/.test(guestUser.id)) {
+          Promise.all([
+            import("@/lib/axios"),
+            import("@/constants/apiPaths"),
+            import("@/lib/normalize"),
+          ])
+            .then(([{ apiClient }, { API_PATHS }, { normalizeUser }]) =>
+              apiClient.get(API_PATHS.AUTH.PROFILE).then((profileRes: any) => {
+                const rawProfile = profileRes?.user ?? profileRes;
+                if (rawProfile?.id) {
+                  const normalized = normalizeUser(rawProfile);
+                  try {
+                    sessionStorage.setItem("nimble_voice_guest", JSON.stringify(normalized));
+                  } catch {}
+                  set({
+                    user: normalized,
+                    isAuthenticated: !normalized.isGuest,
+                    isGuest: !!normalized.isGuest,
+                  });
+                }
+              })
+            )
+            .catch(() => {});
+        }
         return;
       }
 
-      // No token found anywhere for this session: register with Go backend
-      import("@/lib/axios").then(({ apiClient }) => {
-        import("@/constants/apiPaths").then(({ API_PATHS }) => {
-          apiClient
-            .post(API_PATHS.AUTH.GUEST_LOGIN, { name: guestUser!.name })
-            .then((res: any) => {
-              if (res?.token) {
-                sessionStorage.setItem("nimble_guest_token", res.token);
-                setPresenceAuthenticated(true);
-                import("@/lib/socket").then(({ socketService }) => {
-                  socketService.connect();
-                });
-              }
-              if (res?.user) {
-                import("@/lib/normalize").then(({ normalizeUser }) => {
-                  set({
-                    user: normalizeUser(res.user),
-                    isAuthenticated: false,
-                    isGuest: true,
-                  });
-                });
-              }
-            })
-            .catch((err) => {
-              console.warn("Guest login initialization failed:", err);
-            });
-        });
+      // No token found anywhere for this session: register once with Go backend (deduped)
+      void ensureGuestToken({
+        name: guestUser.name,
+        nativeLanguage: guestUser.nativeLanguage,
+        learningLanguage: guestUser.learningLanguage,
       });
     } catch {}
   },

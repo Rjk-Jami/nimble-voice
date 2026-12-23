@@ -170,8 +170,27 @@ class SocketService {
     return this.socket;
   }
 
+  private hasAuthToken(): boolean {
+    if (typeof window === "undefined") return false;
+    try {
+      return !!(
+        sessionStorage.getItem("nimble_guest_token") ||
+        localStorage.getItem("token") ||
+        localStorage.getItem("nimble_auth_token")
+      );
+    } catch {
+      return false;
+    }
+  }
+
   public connect(): Socket {
     const socket = this.getSocket();
+    if (!this.hasAuthToken()) {
+      if (this.isLobbySubscribed || this.activeRoomId) {
+        this.needsResubscribe = true;
+      }
+      return socket;
+    }
     if (!socket.connected && !this.isConnecting) {
       this.isConnecting = true;
       socket.connect();

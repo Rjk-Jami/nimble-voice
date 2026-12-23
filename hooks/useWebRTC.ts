@@ -3,6 +3,8 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { webrtcMeshManager, RemotePeerMedia } from "@/lib/webrtc";
 import type { IceDiagnosticState } from "@/lib/ice";
+import { classifyMicError, type MicError } from "@/lib/media-errors.mjs";
+import { getSharedAudioContext } from "@/lib/audio-context";
 import { normalizeParticipant } from "@/lib/normalize";
 import { socketService } from "@/lib/socket";
 import { useVoiceStore, useRoomStore, useAuthStore } from "@/stores";
@@ -35,16 +37,17 @@ export function useWebRTC(roomId?: string) {
   const [remoteScreenStream, setRemoteScreenStream] = useState<{ userId: string; stream: MediaStream } | null>(null);
   const [isSocketConnected, setIsSocketConnected] = useState<boolean>(false);
   const [connectionStatus, setConnectionStatus] = useState<"idle" | "connecting" | "connected">("idle");
-  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<MicError | null>(null);
+  const [isRetryingMic, setIsRetryingMic] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [iceDiagnostic, setIceDiagnostic] = useState<IceDiagnosticState | null>(null);
   const [isRetryingIce, setIsRetryingIce] = useState(false);
   const [iceDiagnosticDismissed, setIceDiagnosticDismissed] = useState(false);
   const [hasJoinedRoom, setHasJoinedRoom] = useState(false);
 
-  const audioContextRef = useRef<AudioContext | null>(null);
+  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastSpeakingStateRef = useRef<boolean>(false);
   const lastIceDiagnosticModeRef = useRef<IceDiagnosticState["mode"] | null>(null);
   const mountedRef = useRef<boolean>(false);
@@ -101,6 +104,10 @@ export function useWebRTC(roomId?: string) {
         webrtcMeshManager.onIceDiagnostic = (diagnostic) => {
           if (!mounted) return;
           applyIceDiagnostic(diagnostic);
+        };
+        webrtcMeshManager.onLocalTrackEnded = (error) => {
+          if (!mounted) return;
+          setMediaError(error);
         };
 
         const socket = socketService.getSocket();
@@ -305,10 +312,7 @@ export function useWebRTC(roomId?: string) {
         cleanupListeners();
         console.error("[useWebRTC] Failed to initialize WebRTC mesh:", err);
         if (mounted) {
-          const error = err instanceof Error ? err : new Error("Unable to initialize microphone.");
-          setMediaError(error.name === "NotAllowedError" || error.name === "PermissionDeniedError"
-            ? "Microphone permission was denied. Allow microphone access in your browser and try again."
-            : error.message);
+          setMediaError(classifyMicError(err));
           setConnectionStatus("idle");
         }
       }
@@ -323,7 +327,7 @@ export function useWebRTC(roomId?: string) {
       lastSyncedVoiceRef.current = null;
       setHasJoinedRoom(false);
       cleanupPromise.then((cleanupFn) => cleanupFn && cleanupFn());
-      webrtcMeshManager.destroy();
+      webrtcMeshManager.destroy({ notifyServer: false });
       setStream(null);
       setLocalStream(null);
       setRemotePeers([]);
@@ -397,15 +401,29 @@ export function useWebRTC(roomId?: string) {
       .catch(() => {});
   }, [handRaised, hasJoinedRoom, roomId, user?.id, updateParticipant]);
 
-  // 5. Real-time microphone audio level analyzer and speaking detector
+  // 5. Real-time microphone audio level analyzer and speaking detector (shared AudioContext)
   useEffect(() => {
-    if (!localStream || !hasJoinedRoom || isMuted || isDeafened || !user?.id || !roomId) {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      if (audioContextRef.current && audioContextRef.current.state !== "closed") {
-        audioContextRef.current.close().catch(() => { });
+    const cleanupVadNodes = () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
       }
-      audioContextRef.current = null;
-      analyserRef.current = null;
+      if (sourceRef.current) {
+        try {
+          sourceRef.current.disconnect();
+        } catch {}
+        sourceRef.current = null;
+      }
+      if (analyserRef.current) {
+        try {
+          analyserRef.current.disconnect();
+        } catch {}
+        analyserRef.current = null;
+      }
+    };
+
+    if (!localStream || !hasJoinedRoom || isMuted || isDeafened || !user?.id || !roomId) {
+      cleanupVadNodes();
       if (lastSpeakingStateRef.current && user?.id && roomId) {
         lastSpeakingStateRef.current = false;
         setSpeaking(user.id, false);
@@ -419,10 +437,9 @@ export function useWebRTC(roomId?: string) {
     }
 
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
+      const audioContext = getSharedAudioContext();
+      if (!audioContext) return;
 
-      const audioContext = new AudioCtx();
       const analyser = audioContext.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.45;
@@ -430,13 +447,13 @@ export function useWebRTC(roomId?: string) {
       const source = audioContext.createMediaStreamSource(localStream);
       source.connect(analyser);
 
-      audioContextRef.current = audioContext;
+      sourceRef.current = source;
       analyserRef.current = analyser;
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
       intervalRef.current = setInterval(() => {
-        if (!analyserRef.current) return;
+        if (!analyserRef.current || audioContext.state === "closed") return;
         analyserRef.current.getByteFrequencyData(dataArray);
 
         let sum = 0;
@@ -458,27 +475,50 @@ export function useWebRTC(roomId?: string) {
           updateParticipant(user.id, { isSpeaking: speakingNow, audioLevel: normalizedVolume });
         }
       }, 60);
-    } catch (e) {
+    } catch {
       // AudioContext fallback
     }
 
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      if (audioContextRef.current && audioContextRef.current.state !== "closed") {
-        audioContextRef.current.close().catch(() => { });
-      }
-    };
+    return cleanupVadNodes;
   }, [localStream, hasJoinedRoom, isMuted, isDeafened, user?.id, roomId, setSpeaking, setAudioLevel, updateParticipant]);
 
   const handleShareScreen = useCallback(
     async (stream: MediaStream | null) => {
       await webrtcMeshManager.shareScreen(stream);
     },
-    [roomId]
+    []
   );
 
   const handleSwitchAudioInput = useCallback(async (deviceId: string) => {
     await webrtcMeshManager.switchAudioInput(deviceId);
+  }, []);
+
+  const retryMicrophone = useCallback(
+    async (deviceId?: string): Promise<boolean> => {
+      setIsRetryingMic(true);
+      try {
+        const stream = await webrtcMeshManager.retryLocalMedia(deviceId);
+        if (!mountedRef.current) return false;
+        setStream(stream);
+        setLocalStream(stream);
+        setMediaError(null);
+        return true;
+      } catch (err) {
+        if (mountedRef.current) {
+          setMediaError(classifyMicError(err));
+        }
+        return false;
+      } finally {
+        if (mountedRef.current) {
+          setIsRetryingMic(false);
+        }
+      }
+    },
+    [setLocalStream]
+  );
+
+  const getDiagnosticsSnapshot = useCallback(async () => {
+    return webrtcMeshManager.getDiagnosticsSnapshot();
   }, []);
 
   const retryIceLookup = useCallback(async () => {
@@ -507,11 +547,14 @@ export function useWebRTC(roomId?: string) {
     isSocketConnected,
     connectionStatus,
     mediaError,
+    isRetryingMic,
+    retryMicrophone,
     audioPlaybackBlocked,
     iceDiagnostic: iceDiagnosticDismissed ? null : iceDiagnostic,
     isRetryingIce,
     retryIceLookup,
     dismissIceDiagnostic,
+    getDiagnosticsSnapshot,
     resumeRemoteAudio: () => webrtcMeshManager.resumeRemoteAudio(),
     shareScreen: handleShareScreen,
     switchAudioInput: handleSwitchAudioInput,

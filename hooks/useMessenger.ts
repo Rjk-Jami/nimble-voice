@@ -84,9 +84,12 @@ export function useMessenger(roomId: string, initialMessages: ChatMessage[] = []
       }
     );
 
+    clearMessages();
+
     return () => {
       unsubMessage();
       unsubReaction();
+      clearMessages();
     };
   }, [roomId, user?.id, reconcileMessage, setMessages]);
 

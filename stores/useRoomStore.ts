@@ -22,33 +22,35 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   isHost: false,
 
   setCurrentRoom: (currentRoom) => {
-    const currentUserId = useAuthStore.getState().user?.id || "guest";
+    const currentUserId = useAuthStore.getState().user?.id ?? null;
     set({
       currentRoom,
       isHost:
-        currentRoom?.host.id === currentUserId ||
-        (currentRoom?.participants.some((p) => p.id === currentUserId && p.isHost) ?? false),
+        !!currentUserId &&
+        (currentRoom?.host?.id === currentUserId ||
+          (currentRoom?.participants.some((p) => p.id === currentUserId && p.isHost) ?? false)),
     });
   },
 
   joinRoom: (room, currentUser) => {
     const user = currentUser !== undefined ? currentUser : useAuthStore.getState().user;
-    const currentUserId = user?.id || "guest";
+    const currentUserId = user?.id ?? null;
     const isHost =
-      room.host.id === currentUserId ||
-      room.participants.some((p) => p.id === currentUserId && p.isHost);
+      !!currentUserId &&
+      (room.host?.id === currentUserId ||
+        room.participants.some((p) => p.id === currentUserId && p.isHost));
 
-    // Collapse duplicate participant IDs (reload/hydration can inject a second "YOU")
+    // Deduplicate participants strictly by persistent userId (p.id === user.id)
     const seenIds = new Set<string>();
     let participants: Participant[] = [];
     for (const p of room.participants) {
-      if (seenIds.has(p.id)) continue;
+      if (!p?.id || seenIds.has(p.id)) continue;
       seenIds.add(p.id);
       participants.push(
-        p.id === currentUserId ? { ...p, ...(user || {}), isHost } : p
+        currentUserId && p.id === currentUserId ? { ...p, ...(user || {}), isHost } : p
       );
     }
-    if (user && !seenIds.has(user.id)) {
+    if (user && user.id && !seenIds.has(user.id)) {
       const userParticipant: Participant = {
         ...user,
         isHost,
@@ -95,7 +97,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     const { currentRoom } = get();
     if (!currentRoom || currentRoom.id !== roomId) return;
 
-    const currentUserId = useAuthStore.getState().user?.id || "guest";
+    const currentUserId = useAuthStore.getState().user?.id ?? null;
     const nextHostParticipant = currentRoom.participants.find(
       (p) => p.id === newHostId
     );
@@ -113,7 +115,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
         host: nextHost,
         participants: updatedParticipants,
       },
-      isHost: newHostId === currentUserId,
+      isHost: !!currentUserId && newHostId === currentUserId,
     });
   },
 

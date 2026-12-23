@@ -4,6 +4,7 @@ import React, { useEffect } from "react";
 import { useUIStore, useRoomStore, useAuthStore, useVoiceStore } from "@/stores";
 import { Coffee, Settings } from "lucide-react";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 import { TabGlider } from "./motion/TabGlider";
 import { TacticalEqualizer } from "./motion/TacticalEqualizer";
 import { OnlineLearners } from "@/components/OnlineLearners";
@@ -109,7 +110,7 @@ export function Navbar() {
               whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.96 }}
               onClick={() =>
-                alert("Coffee Support: Thank you for keeping NimbleVoice servers running free for learners worldwide!")
+                toast.info("Coffee Support: Thank you for keeping NimbleVoice servers running free for learners worldwide!")
               }
               className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-[#94a3b8] hover:text-[#dde3ed] hover:bg-[#242a32] transition-colors cursor-pointer"
             >

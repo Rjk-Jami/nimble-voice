@@ -3,6 +3,17 @@
  * Single source of truth for runtime configurations, endpoints, and flags.
  */
 
+const parsedRoomDefaultMaxParticipants = Number(
+  process.env.NEXT_PUBLIC_ROOM_DEFAULT_MAX_PARTICIPANTS
+);
+
+export const ROOM_DEFAULT_MAX_PARTICIPANTS =
+  Number.isInteger(parsedRoomDefaultMaxParticipants) &&
+  parsedRoomDefaultMaxParticipants >= 2 &&
+  parsedRoomDefaultMaxParticipants <= 20
+    ? parsedRoomDefaultMaxParticipants
+    : 6;
+
 export const ENV = {
   /**
    * HTTP REST API Base URL

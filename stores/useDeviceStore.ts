@@ -16,19 +16,11 @@ interface DeviceState {
 }
 
 export const useDeviceStore = create<DeviceState>((set) => ({
-  audioInputId: "default",
-  audioOutputId: "default",
-  microphones: [
-    { deviceId: "default", label: "Default Microphone", kind: "audioinput" },
-    { deviceId: "airpods-mic", label: "AirPods Pro Microphone (Bluetooth)", kind: "audioinput" },
-    { deviceId: "built-in-mic", label: "Built-in Microphone (Realtek Audio)", kind: "audioinput" },
-  ],
-  speakers: [
-    { deviceId: "default", label: "Default Speakers", kind: "audiooutput" },
-    { deviceId: "airpods-out", label: "AirPods Pro Audio Out", kind: "audiooutput" },
-    { deviceId: "built-in-spk", label: "Internal Laptop Speakers", kind: "audiooutput" },
-  ],
-  permissionStatus: "granted",
+  audioInputId: "",
+  audioOutputId: "",
+  microphones: [],
+  speakers: [],
+  permissionStatus: "prompt",
 
   setAudioInputId: (audioInputId) => set({ audioInputId }),
   setAudioOutputId: (audioOutputId) => set({ audioOutputId }),

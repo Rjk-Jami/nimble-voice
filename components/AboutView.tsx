@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { StaggerContainer, StaggerItem } from "./motion/StaggerList";
 import { MotionCard } from "./motion/MotionCard";
 import { MotionButton } from "./motion/MotionButton";
+import { toast } from "sonner";
 
 export function AboutView() {
   return (
@@ -26,7 +27,7 @@ export function AboutView() {
           Fluency happens through real conversation, not just flashcards.
         </h1>
         <p className="text-sm sm:text-base text-[#94a3b8] leading-relaxed max-w-3xl">
-          NimbleVoice is an open-access, browser-native Free4Talk clone designed to remove every friction point between eager language learners and authentic spoken practice. No subscriptions, no algorithmic paywalls, just low-latency peer audio rooms.
+          NimbleVoice is an open-access, browser-native voice room platform designed to remove every friction point between eager language learners and authentic spoken practice. No subscriptions, no algorithmic paywalls, just low-latency peer audio rooms.
         </p>
       </motion.div>
 
@@ -87,7 +88,7 @@ export function AboutView() {
         <MotionButton
           variant="primary"
           size="md"
-          onClick={() => alert("Coffee Support: Thank you! Contributions fund WebRTC servers and continuous infrastructure upgrades.")}
+          onClick={() => toast.info("Coffee Support: Thank you! Contributions fund WebRTC servers and continuous infrastructure upgrades.")}
           className="bg-[#eab308] hover:bg-yellow-400 text-[#161c23] border-[#eab308] shrink-0"
         >
           <span className="material-symbols-outlined text-base">favorite</span>

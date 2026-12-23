@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useDevices } from "@/hooks";
 import { useSettingsStore, useUIStore } from "@/stores";
+import { buildAudioConstraints } from "@/lib/media-errors.mjs";
 import { Sliders, Volume2, Mic, CheckCircle2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { MotionModal } from "./motion/MotionModal";
@@ -48,11 +49,10 @@ export function AudioCalibrationModal() {
     const setupMic = async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: audioInputId ? { exact: audioInputId } : undefined,
+          audio: buildAudioConstraints(audioInputId, {
             noiseSuppression,
             echoCancellation,
-          },
+          }),
         });
 
         if (!mounted) return;
@@ -108,6 +108,21 @@ export function AudioCalibrationModal() {
         gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
         osc.connect(gain);
         gain.connect(audioCtx.destination);
+        osc.onended = () => {
+          try {
+            osc.disconnect();
+          } catch {
+            // ignore disconnect errors
+          }
+          try {
+            gain.disconnect();
+          } catch {
+            // ignore disconnect errors
+          }
+          if (audioCtx.state !== "closed") {
+            void audioCtx.close().catch(() => {});
+          }
+        };
         osc.start();
         osc.stop(audioCtx.currentTime + 0.4);
       }

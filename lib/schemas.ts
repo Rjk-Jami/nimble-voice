@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/env";
 
 export const createRoomSchema = z.object({
   title: z
@@ -7,7 +8,7 @@ export const createRoomSchema = z.object({
     .max(80, { message: "Room title must not exceed 80 characters" }),
   language: z.string().min(1, { message: "Please select a language" }),
   cefrLevel: z.enum(["ANY", "A1", "A2", "B1", "B2", "C1", "C2", "NATIVE"]),
-  maxParticipants: z.number().min(2).max(10),
+  maxParticipants: z.number().min(2).max(ROOM_DEFAULT_MAX_PARTICIPANTS),
   topicTag: z.string().min(1),
   isBeginnerFriendly: z.boolean().default(true),
 });

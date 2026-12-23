@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useCallback } from "react";
+import { buildAudioConstraints, classifyMicError } from "@/lib/media-errors.mjs";
 import { useDeviceStore, useSettingsStore } from "@/stores";
 import { DeviceInfo } from "@/types";
 
@@ -46,8 +47,8 @@ export function useDevices() {
         }
       });
 
-      if (mics.length > 0) setMicrophones(mics);
-      if (spks.length > 0) setSpeakers(spks);
+      setMicrophones(mics);
+      setSpeakers(spks);
     } catch {
       // enumeration failed
     }
@@ -62,12 +63,11 @@ export function useDevices() {
 
       const deviceIdToUse = preferredDeviceId || audioInputId;
       const constraints: MediaStreamConstraints = {
-        audio: {
-          deviceId: deviceIdToUse && deviceIdToUse !== "default" ? { exact: deviceIdToUse } : undefined,
+        audio: buildAudioConstraints(deviceIdToUse, {
           noiseSuppression,
           echoCancellation,
           autoGainControl,
-        },
+        }),
         video: false,
       };
 
@@ -76,9 +76,12 @@ export function useDevices() {
         setPermissionStatus("granted");
         await updateDeviceList();
         return stream;
-      } catch (err: any) {
-        if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+      } catch (err: unknown) {
+        const classified = classifyMicError(err);
+        if (classified.type === "PermissionDenied") {
           setPermissionStatus("denied");
+        } else {
+          console.warn("[useDevices] Microphone acquisition failed:", classified.type, classified.message);
         }
         return null;
       }

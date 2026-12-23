@@ -146,9 +146,21 @@ export function useRoomMessagesApi(roomId: string | null | undefined, limit = 50
  * Used by: ProfileModal, SettingsModal, Learner cards
  */
 export function useUserProfileApi(userId?: string) {
+  const hasToken =
+    typeof window !== "undefined" &&
+    !!(
+      sessionStorage.getItem("nimble_guest_token") ||
+      localStorage.getItem("token") ||
+      localStorage.getItem("nimble_auth_token")
+    );
+  const detailUrl = userId
+    ? API_PATHS.USERS.DETAIL(userId)
+    : hasToken
+      ? API_PATHS.AUTH.PROFILE
+      : "";
   const fetchResult = useFetch<User>(
     {
-      detailUrl: userId ? API_PATHS.USERS.DETAIL(userId) : API_PATHS.AUTH.PROFILE,
+      detailUrl,
       updateUrlBase: API_PATHS.USERS.UPDATE_PORTFOLIO,
       entityName: "Profile",
     },

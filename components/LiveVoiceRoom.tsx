@@ -29,6 +29,7 @@ import {
   AlertTriangle,
   Wifi,
   RefreshCw,
+  Activity,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { motion, AnimatePresence } from "framer-motion";
@@ -38,6 +39,30 @@ import { TacticalEqualizer } from "./motion/TacticalEqualizer";
 import { SpeakingRipple } from "./motion/SpeakingRipple";
 import { ImageLightbox } from "./ImageLightbox";
 import { socketService } from "@/lib/socket";
+import { webrtcMeshManager } from "@/lib/webrtc";
+import type { MicError } from "@/lib/media-errors.mjs";
+import type { WebRTCDiagnosticsSnapshot } from "@/lib/webrtc-diagnostics.mjs";
+
+const isDevDiagnosticsEnabled = process.env.NODE_ENV === "development";
+
+function truncateId(value: string, head = 6, tail = 4): string {
+  if (!value) return "—";
+  if (value.length <= head + tail + 3) return value;
+  return `${value.slice(0, head)}...${value.slice(-tail)}`;
+}
+
+function getCandidatePairBadgeClass(type: string): string {
+  switch (type) {
+    case "relay":
+      return "bg-[#22c55e]/15 text-[#22c55e] border border-[#22c55e]/30";
+    case "srflx":
+      return "bg-amber-400/15 text-[#fbbf24] border border-amber-400/30";
+    case "host":
+      return "bg-[#242a32] text-[#dde3ed] border border-[#2a3340]";
+    default:
+      return "bg-[#1a2027] text-[#94a3b8] border border-[#2a3340]";
+  }
+}
 
 interface LiveVoiceRoomProps {
   room: VoiceRoom;
@@ -72,6 +97,7 @@ function getReactionCounts(reactions?: Record<string, string[]> | string[]): {
 }
 
 export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
+  const voiceRoom = useVoiceRoom(room);
   const {
     room: currentRoom,
     isMuted,
@@ -99,7 +125,37 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
     toggleHandRaised,
     shareScreen,
     leaveRoom,
-  } = useVoiceRoom(room);
+  } = voiceRoom;
+
+  // Extension hooks forwarded by useWebRTC (Phase 05-03)
+  const voiceRoomExt = voiceRoom as typeof voiceRoom & {
+    isRetryingMic?: boolean;
+    retryMicrophone?: (deviceId?: string) => Promise<boolean>;
+    getDiagnosticsSnapshot?: () => Promise<WebRTCDiagnosticsSnapshot>;
+  };
+
+  const typedMediaError: MicError | null = !mediaError
+    ? null
+    : typeof mediaError === "string"
+      ? {
+          type: "Unknown",
+          name: "Error",
+          message: mediaError,
+          title: "Microphone unavailable",
+          description: mediaError,
+          retryable: true,
+        }
+      : mediaError;
+
+  const [localRetryingMic, setLocalRetryingMic] = useState(false);
+  const isRetryingMic = voiceRoomExt.isRetryingMic ?? localRetryingMic;
+
+  // Dev-only secret-free WebRTC diagnostics state
+  const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
+  const [diagnosticsSnapshot, setDiagnosticsSnapshot] = useState<WebRTCDiagnosticsSnapshot | null>(
+    null
+  );
+  const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
 
   const { messages, sendMessage, uploadAttachment, sendReaction, reactToMessage } = useMessenger(
     currentRoom?.id || room.id,
@@ -139,9 +195,10 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
 
   // Screen share streams
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement>(null);
   const remoteScreenVideoRef = useRef<HTMLVideoElement>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedSeatIndex, setCopiedSeatIndex] = useState<number | null>(null);
   const effectiveHostId = currentRoom?.host?.id ?? room.host?.id;
   const isHost = Boolean(user?.id && effectiveHostId === user.id);
   const [isLocked, setIsLocked] = useState(Boolean(currentRoom?.hasFreeSeats === false));
@@ -232,12 +289,106 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // Connect local screen share video element
+  // Connect local screen share video element & keep ref synced for unmount cleanup
   useEffect(() => {
+    screenStreamRef.current = screenStream;
     if (screenVideoRef.current && screenStream) {
       screenVideoRef.current.srcObject = screenStream;
     }
   }, [screenStream]);
+
+  // Ensure active local screen-share tracks stop on unmount (RTC-04)
+  useEffect(() => {
+    return () => {
+      if (screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((track) => track.stop());
+        screenStreamRef.current = null;
+      }
+    };
+  }, []);
+
+  // Poll secret-free WebRTC diagnostics only in development while panel is open (RTC-05)
+  useEffect(() => {
+    if (!isDevDiagnosticsEnabled || !isDiagnosticsOpen) {
+      return;
+    }
+
+    let cancelled = false;
+    const managerExt = webrtcMeshManager as typeof webrtcMeshManager & {
+      getDiagnosticsSnapshot?: () => Promise<WebRTCDiagnosticsSnapshot>;
+    };
+
+    const poll = async () => {
+      const getter =
+        voiceRoomExt.getDiagnosticsSnapshot ??
+        (typeof managerExt.getDiagnosticsSnapshot === "function"
+          ? () => managerExt.getDiagnosticsSnapshot!()
+          : null);
+      if (!getter) return;
+      try {
+        const snapshot = await getter();
+        if (!cancelled) {
+          setDiagnosticsSnapshot(snapshot);
+        }
+      } catch {
+        // Diagnostics polling is best-effort in development
+      }
+    };
+
+    void poll();
+    const interval = setInterval(() => {
+      void poll();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [isDiagnosticsOpen, voiceRoomExt.getDiagnosticsSnapshot]);
+
+  const handleRetryMicrophone = async () => {
+    if (isRetryingMic || !typedMediaError?.retryable) return;
+    if (voiceRoomExt.retryMicrophone) {
+      await voiceRoomExt.retryMicrophone();
+      return;
+    }
+    const managerExt = webrtcMeshManager as typeof webrtcMeshManager & {
+      retryLocalMedia?: () => Promise<unknown>;
+    };
+    if (typeof managerExt.retryLocalMedia !== "function") return;
+    setLocalRetryingMic(true);
+    try {
+      await managerExt.retryLocalMedia();
+    } catch {
+      // Errors remain surfaced via mediaError state
+    } finally {
+      setLocalRetryingMic(false);
+    }
+  };
+
+  const handleResumeRemoteAudio = async () => {
+    try {
+      const result: unknown = await resumeRemoteAudio();
+      if (result === false) {
+        toast.error("Audio playback is still blocked. Click anywhere and try again.");
+      }
+    } catch {
+      toast.error("Audio playback is still blocked. Click anywhere and try again.");
+    }
+  };
+
+  const handleCopyDiagnosticsJson = async () => {
+    if (!diagnosticsSnapshot || typeof navigator === "undefined" || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(diagnosticsSnapshot, null, 2));
+      setCopiedDiagnostics(true);
+      setTimeout(() => setCopiedDiagnostics(false), 2000);
+    } catch {
+      toast.error("Failed to copy diagnostics JSON.");
+    }
+  };
 
   // Connect remote peer screen share video element
   useEffect(() => {
@@ -274,11 +425,13 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
     }
   };
 
-  const handleCopyInvite = () => {
+  const handleCopyInvite = (seatIndex: number) => {
     if (typeof window !== "undefined") {
-      navigator.clipboard.writeText(window.location.href);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
+      navigator.clipboard.writeText(window.location.href).catch(() => {});
+      setCopiedSeatIndex(seatIndex);
+      setTimeout(() => {
+        setCopiedSeatIndex((prev) => (prev === seatIndex ? null : prev));
+      }, 2500);
     }
   };
 
@@ -348,23 +501,58 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
       {/* Floating Reactions Overlay */}
       <FloatingReactions reactions={floatingReactions} />
 
-      {mediaError && (
-        <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-          <p className="font-semibold">Microphone unavailable</p>
-          <p className="mt-1">{mediaError}</p>
-          <p className="mt-1 text-xs text-red-200/80">Allow microphone access in your browser, then leave and rejoin the room.</p>
+      {typedMediaError && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <MicOff className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="font-semibold text-red-100">{typedMediaError.title}</p>
+              <p className="mt-0.5 text-xs sm:text-sm text-red-200/90 leading-snug">
+                {typedMediaError.description}
+              </p>
+            </div>
+          </div>
+          {typedMediaError.retryable && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isRetryingMic}
+              onClick={() => void handleRetryMicrophone()}
+              className="border-red-400/40 bg-red-500/15 text-red-100 hover:bg-red-500/25 hover:text-red-100 shrink-0"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRetryingMic ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{isRetryingMic ? "Retrying..." : "Retry Microphone"}</span>
+            </Button>
+          )}
         </div>
       )}
 
       {audioPlaybackBlocked && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
-          <span>Browser blocked remote audio playback.</span>
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <VolumeX className="h-4 w-4 shrink-0 text-[#fbbf24]" aria-hidden="true" />
+            <span className="text-sm font-normal text-amber-100">
+              Browser blocked remote audio playback.
+            </span>
+          </div>
           <button
             type="button"
-            onClick={() => void resumeRemoteAudio()}
-            className="rounded-lg bg-amber-300 px-3 py-2 font-semibold text-slate-950 transition hover:bg-amber-200"
+            onClick={() => void handleResumeRemoteAudio()}
+            className="rounded-lg bg-amber-300 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 cursor-pointer"
           >
-            Enable audio
+            Click to enable audio
           </button>
         </div>
       )}
@@ -495,18 +683,36 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
 
         {/* Central Audio & Tactical Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap shrink-0 ml-auto">
-          {/* Mic Toggle */}
+          {/* Mic Toggle (independent of hardware/permission error state) */}
           <motion.button
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.95 }}
-            onClick={toggleMute}
-            className={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer ${
-              !isMuted
-                ? "bg-[#22c55e] text-[#003915] hover:bg-[#4be277] shadow-[0_0_12px_rgba(34,197,94,0.35)]"
-                : "bg-[#242a32] text-[#ef4444] border border-[#ef4444]/40 hover:bg-[#2f353d]"
+            onClick={() => {
+              if (typedMediaError) {
+                if (typedMediaError.retryable) {
+                  void handleRetryMicrophone();
+                }
+                return;
+              }
+              toggleMute();
+            }}
+            disabled={Boolean(typedMediaError && (!typedMediaError.retryable || isRetryingMic))}
+            title={typedMediaError ? "Microphone unavailable — retry" : isMuted ? "Unmute microphone" : "Mute microphone"}
+            aria-label={typedMediaError ? "Microphone unavailable — retry" : isMuted ? "Unmute microphone" : "Mute microphone"}
+            className={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+              typedMediaError
+                ? "bg-red-500/15 text-red-200 border border-red-500/40 hover:bg-red-500/25"
+                : !isMuted
+                  ? "bg-[#22c55e] text-[#003915] hover:bg-[#4be277] shadow-[0_0_12px_rgba(34,197,94,0.35)]"
+                  : "bg-[#242a32] text-[#ef4444] border border-[#ef4444]/40 hover:bg-[#2f353d]"
             }`}
           >
-            {!isMuted ? (
+            {typedMediaError ? (
+              <>
+                <MicOff className="w-3.5 h-3.5 text-[#ef4444]" />
+                <span className="hidden sm:inline">Mic Unavailable</span>
+              </>
+            ) : !isMuted ? (
               <>
                 <TacticalEqualizer isActive={true} barCount={3} size="sm" color="#003915" />
                 <Mic className="w-3.5 h-3.5" />
@@ -555,15 +761,35 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.95 }}
             onClick={toggleHandRaised}
-            className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl border transition-colors cursor-pointer ${
+            aria-pressed={handRaised}
+            className={`flex items-center gap-1 p-1.5 sm:p-2 rounded-lg sm:rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
               handRaised
                 ? "bg-[#eab308]/20 border-[#eab308] text-[#eab308]"
                 : "bg-[#1a2027] border-[#2a3340] text-[#dde3ed] hover:bg-[#242a32]"
             }`}
-            title="Raise Hand"
+            title={handRaised ? "Lower Hand" : "Raise Hand"}
           >
             <Hand className="w-4 h-4" />
+            {handRaised && <span className="hidden sm:inline">Raised</span>}
           </motion.button>
+
+          {/* Dev-Only WebRTC Diagnostics Toggle */}
+          {isDevDiagnosticsEnabled && (
+            <button
+              type="button"
+              onClick={() => setIsDiagnosticsOpen((prev) => !prev)}
+              aria-expanded={isDiagnosticsOpen}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded-lg sm:rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                isDiagnosticsOpen
+                  ? "border-[#22c55e]/50 text-[#22c55e] bg-[#22c55e]/10"
+                  : "bg-[#1a2027] border-[#2a3340] text-[#94a3b8] hover:text-[#dde3ed]"
+              }`}
+              title="Toggle WebRTC Diagnostics (DEV ONLY)"
+            >
+              <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">Diagnostics</span>
+            </button>
+          )}
 
           {/* Leave Room Action */}
           <MotionButton
@@ -577,6 +803,147 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
           </MotionButton>
         </div>
       </header>
+
+      {/* ================= DEV-ONLY WEBRTC DIAGNOSTICS PANEL ================= */}
+      {isDevDiagnosticsEnabled && isDiagnosticsOpen && (
+        <section
+          aria-label="WebRTC Diagnostics"
+          className="w-full sm:w-[420px] max-h-[360px] overflow-y-auto z-30 bg-[#161c23]/95 backdrop-blur-md border border-[#2a3340] rounded-xl p-3 text-xs shadow-2xl space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#2a3340]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-[#dde3ed]">WebRTC Diagnostics</span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#242a32] text-[#94a3b8] border border-[#2a3340]">
+                DEV ONLY
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!diagnosticsSnapshot}
+                onClick={() => void handleCopyDiagnosticsJson()}
+                className="h-7 px-2 text-[11px] bg-[#1a2027] border-[#2a3340] text-[#dde3ed] hover:bg-[#242a32]"
+              >
+                {copiedDiagnostics ? (
+                  <>
+                    <Check className="w-3 h-3 text-[#22c55e]" aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                    <span>Copy JSON</span>
+                  </>
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setIsDiagnosticsOpen(false)}
+                aria-label="Close diagnostics"
+                className="h-7 w-7 text-[#94a3b8] hover:text-[#dde3ed] hover:bg-[#242a32]"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+
+          {diagnosticsSnapshot ? (
+            <>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 p-2 rounded-lg bg-[#1a2027] border border-[#2a3340] font-mono text-[11px]">
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#94a3b8]">socketId</span>
+                  <span className="text-[#dde3ed] truncate" title={diagnosticsSnapshot.socketId}>
+                    {truncateId(diagnosticsSnapshot.socketId)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#94a3b8]">iceMode</span>
+                  <span className="text-[#dde3ed]">{diagnosticsSnapshot.iceMode}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#94a3b8]">sessionGen</span>
+                  <span className="text-[#dde3ed]">{diagnosticsSnapshot.sessionGeneration}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#94a3b8]">joinEpoch</span>
+                  <span className="text-[#dde3ed]">{diagnosticsSnapshot.joinEpoch}</span>
+                </div>
+                <div className="flex justify-between gap-2 col-span-2">
+                  <span className="text-[#94a3b8]">reconnectAttempts</span>
+                  <span className="text-[#dde3ed]">{diagnosticsSnapshot.reconnectAttempts}</span>
+                </div>
+              </div>
+
+              {diagnosticsSnapshot.peers.length === 0 ? (
+                <p className="text-[#94a3b8] text-[11px] py-2">No active peer connections.</p>
+              ) : (
+                <div className="space-y-2">
+                  {diagnosticsSnapshot.peers.map((peer) => (
+                    <div
+                      key={peer.remoteSocketId || peer.peerId}
+                      className="p-2 rounded-lg bg-[#1a2027] border border-[#2a3340] font-mono text-[11px] space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-[#dde3ed] font-semibold truncate"
+                          title={`peerId: ${peer.peerId} | socket: ${peer.remoteSocketId}`}
+                        >
+                          {truncateId(peer.peerId)} / {truncateId(peer.remoteSocketId)}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${getCandidatePairBadgeClass(
+                            peer.candidatePairType
+                          )}`}
+                        >
+                          {peer.candidatePairType}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+                        <div className="text-[#94a3b8]">
+                          sig: <span className="text-[#dde3ed]">{peer.signalingState}</span>
+                        </div>
+                        <div className="text-[#94a3b8]">
+                          ice: <span className="text-[#dde3ed]">{peer.iceConnectionState}</span>
+                        </div>
+                        <div className="text-[#94a3b8]">
+                          conn: <span className="text-[#dde3ed]">{peer.connectionState}</span>
+                        </div>
+                        <div className="text-[#94a3b8]">
+                          tracks:{" "}
+                          <span className="text-[#dde3ed]">
+                            {peer.localTrackState}/{peer.remoteTrackState}
+                          </span>
+                        </div>
+                        <div className="text-[#94a3b8]">
+                          RTT:{" "}
+                          <span className="text-[#dde3ed]">
+                            {peer.stats.rttMs !== null ? `${Math.round(peer.stats.rttMs)}ms` : "—"}
+                          </span>
+                        </div>
+                        <div className="text-[#94a3b8]">
+                          lost: <span className="text-[#dde3ed]">{peer.stats.packetsLost}</span>
+                        </div>
+                        <div className="text-[#94a3b8]">
+                          tx: <span className="text-[#dde3ed]">{peer.stats.packetsSent}</span>
+                        </div>
+                        <div className="text-[#94a3b8]">
+                          rx: <span className="text-[#dde3ed]">{peer.stats.packetsReceived}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-[#94a3b8] text-[11px] py-2">No active peer connections.</p>
+          )}
+        </section>
+      )}
 
       {/* ================= 2. MAIN ACTIVE WORKSPACE ================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 md:gap-5 items-start">
@@ -928,10 +1295,10 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
                     </div>
                   </div>
                   <button
-                    onClick={handleCopyInvite}
+                    onClick={() => handleCopyInvite(index)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#242a32] hover:bg-[#2f353d] text-[11px] font-semibold text-[#dde3ed] border border-[#2a3340] transition-colors cursor-pointer shrink-0"
                   >
-                    {copiedLink ? (
+                    {copiedSeatIndex === index ? (
                       <>
                         <Check className="w-3 h-3 text-[#22c55e]" />
                         <span>Copied!</span>
@@ -1064,7 +1431,15 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span className="text-[9px] text-[#94a3b8] font-mono">
-                              {msg.createdAt}
+                              {(() => {
+                                const parsed = new Date(msg.createdAt);
+                                return Number.isNaN(parsed.getTime())
+                                  ? msg.createdAt
+                                  : parsed.toLocaleTimeString([], {
+                                      hour: "numeric",
+                                      minute: "2-digit",
+                                    });
+                              })()}
                             </span>
                           </div>
                         </div>

@@ -73,22 +73,24 @@ export function LobbyView() {
           <div className="relative flex-1 group">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94a3b8] group-focus-within:text-[#22c55e] transition-colors" />
             <input
+              id="lobby-room-search"
+              name="lobby-room-search"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search rooms by name or tag..."
               className="w-full bg-[#1a2027] text-[#dde3ed] placeholder:text-[#94a3b8] text-sm pl-10 pr-20 py-2.5 rounded-xl border border-[#2a3340] focus:outline-none focus:border-[#22c55e] focus:ring-1 focus:ring-[#22c55e] transition-all"
             />
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              tabIndex={searchQuery ? 0 : -1}
-              aria-label="Clear search"
-              className={`absolute right-10 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-[#dde3ed] p-1 transition-opacity cursor-pointer ${searchQuery ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
-                }`}
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+                className="absolute right-10 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-[#dde3ed] p-1 transition-opacity cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
             <kbd className="absolute right-3 top-1/2 -translate-y-1/2 hidden sm:inline-block px-1.5 py-0.5 bg-[#242a32] text-[#94a3b8] font-mono text-[10px] rounded border border-[#2a3340]">
               ⌘K
             </kbd>
@@ -149,7 +151,7 @@ export function LobbyView() {
                 whileHover={{ scale: 1.04 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={() => setSelectedLanguage(lang)}
-                className={`relative px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer select-none ${isSelected
+                className={`relative isolate px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer select-none ${isSelected
                   ? "text-[#003915]"
                   : "bg-[#1a2027] text-[#94a3b8] hover:text-[#dde3ed] hover:bg-[#242a32] border border-[#2a3340]"
                   }`}
@@ -157,11 +159,11 @@ export function LobbyView() {
                 {isSelected && (
                   <TabGlider
                     layoutId="lobby-language-glider"
-                    className="absolute inset-0 bg-[#22c55e] rounded-full -z-10 shadow-[0_0_12px_rgba(34,197,94,0.4)]"
+                    className="absolute inset-0 bg-[#22c55e] rounded-full z-0 shadow-[0_0_12px_rgba(34,197,94,0.4)]"
                   />
                 )}
-                <span>{flag}</span>
-                <span>{lang}</span>
+                <span className="relative z-10">{flag}</span>
+                <span className="relative z-10">{lang}</span>
               </motion.button>
             );
           })}
@@ -190,9 +192,15 @@ export function LobbyView() {
             <span className="material-symbols-outlined text-3xl">mic_off</span>
           </div>
           <div className="max-w-md">
-            <h3 className="text-fluid-section font-bold text-[#dde3ed]">No voice rooms match your search</h3>
+            <h3 className="text-fluid-section font-bold text-[#dde3ed]">
+              {searchQuery || selectedLanguage !== Language.ALL || activeFilter
+                ? "No voice rooms match your search"
+                : "No active voice rooms yet"}
+            </h3>
             <p className="text-sm text-[#94a3b8] mt-1">
-              Try adjusting your search query, clearing filters, or create a new room to start the conversation.
+              {searchQuery || selectedLanguage !== Language.ALL || activeFilter
+                ? "Try adjusting your search query, clearing filters, or create a new room to start the conversation."
+                : "Be the first to open a conversation circle and invite other learners to join."}
             </p>
           </div>
           <MotionButton

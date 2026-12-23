@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { StaggerContainer } from "./motion/StaggerList";
 import { StaggerItem } from "./motion/StaggerList";
 import { MotionCard } from "./motion/MotionCard";
+import { toast } from "sonner";
 
 export function CommunityView() {
   return (
@@ -24,7 +25,7 @@ export function CommunityView() {
             </h1>
           </div>
           <p className="text-sm text-[#94a3b8] leading-relaxed">
-            Free4Talk is founded on peer respect, kindness, and open cultural exchange. Review our live speaking guidelines and community channels.
+            NimbleVoice is founded on peer respect, kindness, and open cultural exchange. Review our live speaking guidelines and community channels.
           </p>
         </div>
 
@@ -96,7 +97,7 @@ export function CommunityView() {
             </p>
           </div>
           <button
-            onClick={() => alert("Report form: In any active room, click on a participant's tile and choose 'Report to Mod Team'.")}
+            onClick={() => toast.info("In any active room, hosts can mute, kick, or lock the room from Host Controls.")}
             className="w-fit px-4 py-2 rounded-xl bg-[#242a32] hover:bg-[#2f353d] text-[#dde3ed] text-xs font-semibold border border-[#2a3340] transition-colors cursor-pointer"
           >
             How In-Room Moderation Works
