@@ -19,6 +19,7 @@ export type CanonicalServerEvent =
   | "webrtc.ice_candidate"
   | "screen_share.started"
   | "screen_share.stopped"
+  | "screen_share.policy_updated"
   | "chat.message_created"
   | "chat.reaction_updated"
   | "moderation.participant_kicked"
@@ -37,6 +38,7 @@ export type CanonicalClientCommand =
   | "voice.speaking"
   | "screen_share.start"
   | "screen_share.stop"
+  | "screen_share.policy"
   | "chat.react"
   | "moderation.mute_participant"
   | "moderation.kick_participant"
@@ -246,6 +248,11 @@ export interface ScreenShareDTO {
   isSharing: boolean;
 }
 
+export interface ScreenSharePolicyDTO {
+  roomId: string;
+  allowed: boolean;
+}
+
 export interface ChatSenderDTO {
   id: string;
   name: string;
@@ -357,6 +364,7 @@ export interface ServerEventPayloadMap {
   "webrtc.ice_candidate": WebRTCIceCandidateDTO;
   "screen_share.started": ScreenShareDTO;
   "screen_share.stopped": ScreenShareDTO;
+  "screen_share.policy_updated": ScreenSharePolicyDTO;
   "chat.message_created": ChatMessageDTO;
   "chat.reaction_updated": ChatReactionUpdatedDTO;
   "moderation.participant_kicked": ModerationParticipantKickedDTO;

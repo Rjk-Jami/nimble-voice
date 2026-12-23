@@ -112,6 +112,9 @@ export function useRooms() {
       if (typeof payload.maxSlots === "number" && payload.maxSlots > 0) {
         updates.maxSlots = payload.maxSlots;
       }
+      if (typeof payload.isLocked === "boolean") {
+        (updates as VoiceRoom & { isLocked?: boolean }).isLocked = payload.isLocked;
+      }
       if (typeof payload.hasFreeSeats === "boolean") {
         updates.hasFreeSeats = payload.isLocked ? false : payload.hasFreeSeats;
       } else if (typeof payload.isLocked === "boolean" && payload.isLocked) {

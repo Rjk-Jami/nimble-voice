@@ -150,9 +150,22 @@ export function normalizeRoom(raw: any): VoiceRoom {
         streak: 1,
       };
 
-  const participants = Array.isArray(raw.participants)
-    ? raw.participants.map(normalizeParticipant)
-    : [];
+  const participants =
+    Array.isArray(raw.participants) && raw.participants.length > 0
+      ? raw.participants.map(normalizeParticipant)
+      : currentSlots > 0 && host.id
+      ? [
+          {
+            ...host,
+            isHost: true,
+            isMuted: false,
+            isDeafened: false,
+            isSpeaking: false,
+            handRaised: false,
+            role: "host" as const,
+          },
+        ]
+      : [];
 
   return {
     id: String(roomId),

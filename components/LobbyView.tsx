@@ -278,7 +278,22 @@ export function LobbyView() {
                     {/* Participants Matrix in Card */}
                     <div className="my-5 pt-4 border-t border-[#2a3340]/60 flex items-center justify-between">
                       <div className="flex items-center -space-x-2.5">
-                        {room.participants.map((participant) => (
+                        {(room.participants.length > 0
+                          ? room.participants
+                          : participantCount > 0 && room.host?.id
+                          ? [
+                              {
+                                ...room.host,
+                                isHost: true,
+                                isMuted: false,
+                                isDeafened: false,
+                                isSpeaking: false,
+                                handRaised: false,
+                                role: "host" as const,
+                              },
+                            ]
+                          : []
+                        ).map((participant) => (
                           <div
                             key={participant.id}
                             className="relative group/avatar"
@@ -348,13 +363,27 @@ export function LobbyView() {
                       </div>
 
                       <MotionButton
-                        disabled={isFull}
+                        disabled={isFull || (!room.hasFreeSeats && !isFull) || Boolean((room as { isLocked?: boolean }).isLocked)}
                         onClick={() => joinRoom(room)}
-                        variant={isFull ? "secondary" : "primary"}
+                        variant={
+                          isFull || (!room.hasFreeSeats && !isFull) || Boolean((room as { isLocked?: boolean }).isLocked)
+                            ? "secondary"
+                            : "primary"
+                        }
                         size="sm"
                       >
-                        <span>{isFull ? "Room Full" : "Join Room"}</span>
-                        <span className="material-symbols-outlined text-base">login</span>
+                        <span>
+                          {Boolean((room as { isLocked?: boolean }).isLocked) || (!room.hasFreeSeats && !isFull)
+                            ? "Locked"
+                            : isFull
+                            ? "Room Full"
+                            : "Join Room"}
+                        </span>
+                        <span className="material-symbols-outlined text-base">
+                          {Boolean((room as { isLocked?: boolean }).isLocked) || (!room.hasFreeSeats && !isFull)
+                            ? "lock"
+                            : "login"}
+                        </span>
                       </MotionButton>
                     </div>
                   </MotionCard>

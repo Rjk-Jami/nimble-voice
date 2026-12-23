@@ -40,6 +40,7 @@ class SocketService {
   private needsResubscribe: boolean = false;
   private activeRoomId: string | null = null;
   private isLobbySubscribed: boolean = false;
+  private lobbyRefCount: number = 0;
   private envelopeGuard = createEnvelopeGuard({ maxSeenEvents: 1000 });
   private commandTracker = createCommandTracker({ defaultTimeoutMs: 8000 });
   private listeners = new Map<
@@ -326,11 +327,18 @@ class SocketService {
   }
 
   public joinLobby(): Promise<LobbySubscriptionAckDTO> {
+    this.lobbyRefCount += 1;
     this.isLobbySubscribed = true;
     return this.emitCommand<LobbySubscriptionAckDTO>("lobby.join", {});
   }
 
   public async leaveLobby(): Promise<LobbySubscriptionAckDTO | void> {
+    if (this.lobbyRefCount > 0) {
+      this.lobbyRefCount -= 1;
+    }
+    if (this.lobbyRefCount > 0) {
+      return;
+    }
     this.isLobbySubscribed = false;
     if (!this.socket?.connected) {
       return;
@@ -412,11 +420,22 @@ class SocketService {
 
   public setScreenShare(
     roomId: string,
-    isSharing: boolean
+    isSharing: boolean,
+    targetUserId?: string
   ): Promise<ScreenShareAckDTO> {
     return this.emitCommand<ScreenShareAckDTO>(
       isSharing ? "screen_share.start" : "screen_share.stop",
-      { roomId }
+      targetUserId ? { roomId, targetUserId } : { roomId }
+    );
+  }
+
+  public setScreenSharePolicy(
+    roomId: string,
+    allowed: boolean
+  ): Promise<{ roomId: string; allowed: boolean }> {
+    return this.emitCommand<{ roomId: string; allowed: boolean }>(
+      "screen_share.policy",
+      { roomId, allowed }
     );
   }
 

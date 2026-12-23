@@ -46,6 +46,7 @@ export class WebRTCMeshManager {
   private localStream: MediaStream | null = null;
   private peers: Map<string, RTCPeerConnection> = new Map();
   private peerStreams: Map<string, MediaStream> = new Map();
+  private remoteVideoStreams: Map<string, MediaStream> = new Map();
   private audioElements: Map<string, HTMLAudioElement> = new Map();
   private queuedCandidates: Map<string, RTCIceCandidateInit[]> = new Map();
   private socketUserMap: Map<string, string> = new Map();
@@ -84,7 +85,7 @@ export class WebRTCMeshManager {
     { analyser: AnalyserNode; source: MediaStreamAudioSourceNode; timer: ReturnType<typeof setInterval> }
   > = new Map();
 
-  constructor() {}
+  constructor() { }
 
   /**
    * Determine W3C Perfect Negotiation politeness deterministically
@@ -104,8 +105,8 @@ export class WebRTCMeshManager {
       isSecureContext: isBrowser ? Boolean(window.isSecureContext) : true,
       hasGetUserMedia: Boolean(
         typeof navigator !== "undefined" &&
-          navigator.mediaDevices &&
-          typeof navigator.mediaDevices.getUserMedia === "function"
+        navigator.mediaDevices &&
+        typeof navigator.mediaDevices.getUserMedia === "function"
       ),
     };
   }
@@ -185,7 +186,15 @@ export class WebRTCMeshManager {
 
     // Do not create a silent "successful" call when microphone access fails.
     // Let the UI show the real typed permission/device error and allow the user to retry.
+    const expectedEpoch = this.joinEpoch;
     const stream = await this.acquireLocalAudioStream(deviceId, false);
+    if (this.joinEpoch !== expectedEpoch) {
+      stream.getTracks().forEach((track) => {
+        track.onended = null;
+        track.stop();
+      });
+      throw new DOMException("Media initialization aborted", "AbortError");
+    }
     this.localStream = stream;
     stream.getAudioTracks().forEach((track) => this.attachLocalTrackEndedHandler(track));
 
@@ -285,6 +294,28 @@ export class WebRTCMeshManager {
     }
   }
 
+  public getRemoteScreenStream(userId: string): MediaStream | null {
+    if (!userId) return null;
+    const cached = this.remoteVideoStreams.get(userId);
+    if (cached && cached.getVideoTracks().some((t) => t.readyState === "live")) {
+      return cached;
+    }
+    for (const [socketId, uid] of this.socketUserMap.entries()) {
+      if (uid !== userId) continue;
+      const pc = this.peers.get(socketId);
+      if (!pc) continue;
+      const videoReceiver = pc
+        .getReceivers()
+        .find((r) => r.track && r.track.kind === "video" && r.track.readyState === "live");
+      if (videoReceiver?.track) {
+        const stream = new MediaStream([videoReceiver.track]);
+        this.remoteVideoStreams.set(userId, stream);
+        return stream;
+      }
+    }
+    return null;
+  }
+
   /**
    * Add or remove screen sharing video track across all peer connections
    */
@@ -349,7 +380,7 @@ export class WebRTCMeshManager {
 
   /** Retry remote audio playback after an explicit user gesture. */
   public async resumeRemoteAudio(): Promise<void> {
-    await resumeSharedAudioContext().catch(() => {});
+    await resumeSharedAudioContext().catch(() => { });
     const results = await Promise.allSettled(
       Array.from(this.audioElements.values()).map(async (audio) => {
         audio.muted = this.isDeafened;
@@ -414,7 +445,7 @@ export class WebRTCMeshManager {
         this.joinEpoch !== epoch
       ) {
         this.clearSignalingListeners();
-        socketService.leaveRoom(roomId).catch(() => {});
+        socketService.leaveRoom(roomId).catch(() => { });
       }
     } catch (err) {
       this.clearSignalingListeners();
@@ -436,7 +467,7 @@ export class WebRTCMeshManager {
     this.signalingUnsubs.forEach((unsub) => {
       try {
         unsub();
-      } catch {}
+      } catch { }
     });
     this.signalingUnsubs = [];
   }
@@ -603,7 +634,7 @@ export class WebRTCMeshManager {
     if (pc) {
       try {
         pc.close();
-      } catch {}
+      } catch { }
       this.peers.delete(targetSocketId);
     }
 
@@ -686,16 +717,35 @@ export class WebRTCMeshManager {
       if (event.track.kind === "video") {
         console.log(`[WebRTC] Received remote screen share track from ${targetSocketId} (User: ${effectiveUserId})`);
         const videoStream = new MediaStream([event.track]);
+        if (effectiveUserId) {
+          this.remoteVideoStreams.set(effectiveUserId, videoStream);
+        }
         this.onRemoteScreenStream?.({
           socketId: targetSocketId,
           userId: effectiveUserId,
           stream: videoStream,
         });
 
-        event.track.onended = () => {
+        event.track.onunmute = () => {
+          const uid = userId || this.socketUserMap.get(targetSocketId) || effectiveUserId;
+          if (uid) {
+            this.remoteVideoStreams.set(uid, videoStream);
+          }
           this.onRemoteScreenStream?.({
             socketId: targetSocketId,
-            userId: effectiveUserId,
+            userId: uid,
+            stream: videoStream,
+          });
+        };
+
+        event.track.onended = () => {
+          const uid = userId || this.socketUserMap.get(targetSocketId) || effectiveUserId;
+          if (uid) {
+            this.remoteVideoStreams.delete(uid);
+          }
+          this.onRemoteScreenStream?.({
+            socketId: targetSocketId,
+            userId: uid,
             stream: null,
           });
         };
@@ -1014,7 +1064,7 @@ export class WebRTCMeshManager {
       try {
         existing.source.disconnect();
         existing.analyser.disconnect();
-      } catch {}
+      } catch { }
       this.peerAnalysers.delete(socketId);
     }
   }
@@ -1104,6 +1154,9 @@ export class WebRTCMeshManager {
     }
 
     this.peerStreams.delete(socketId);
+    if (userId) {
+      this.remoteVideoStreams.delete(userId);
+    }
     this.queuedCandidates.delete(socketId);
     this.socketUserMap.delete(socketId);
     this.makingOffer.delete(socketId);
@@ -1167,6 +1220,7 @@ export class WebRTCMeshManager {
     }
 
     this.peerStreams.clear();
+    this.remoteVideoStreams.clear();
     this.queuedCandidates.clear();
     this.makingOffer.clear();
     this.pendingRenegotiation.clear();
@@ -1189,9 +1243,9 @@ export class WebRTCMeshManager {
     // 5. Notify socket server only on explicit leave (not Strict Mode cleanup)
     if (notifyServer) {
       if (this.roomId) {
-        socketService.leaveRoom(this.roomId).catch(() => {});
+        socketService.leaveRoom(this.roomId).catch(() => { });
       } else {
-        socketService.leaveRoom().catch(() => {});
+        socketService.leaveRoom().catch(() => { });
       }
     }
     this.roomId = null;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { useRoomStore, useVoiceStore } from "@/stores";
+import { useRoomStore, useVoiceStore, useLobbyStore } from "@/stores";
 import { VoiceRoom } from "@/types";
 import { useWebRTC } from "./useWebRTC";
 import { webrtcMeshManager } from "@/lib/webrtc";
@@ -18,6 +18,7 @@ export function useVoiceRoom(room: VoiceRoom | null) {
     localStream,
     remotePeers,
     remoteScreenStream,
+    remoteScreenStreams,
     isSocketConnected,
     connectionStatus,
     mediaError,
@@ -84,51 +85,62 @@ export function useVoiceRoom(room: VoiceRoom | null) {
 
   const handleLeave = useCallback(async () => {
     const leavingRoomId = currentRoom?.id;
+    const isLastParticipant =
+      (currentRoom?.participants?.length ?? currentRoom?.currentSlots ?? 1) <= 1;
+    if (leavingRoomId && isLastParticipant) {
+      useLobbyStore.getState().applyRoomDeleted(leavingRoomId);
+    }
     await Promise.resolve(webrtcMeshManager.destroy());
     resetVoiceState();
     leaveRoom();
     if (leavingRoomId) {
       try {
-        await apiClient.post(API_PATHS.ROOMS.LEAVE(leavingRoomId));
+        const res = await apiClient.post(API_PATHS.ROOMS.LEAVE(leavingRoomId));
+        const remaining =
+          res?.data?.data?.remainingSlots ?? res?.data?.remainingSlots;
+        if (remaining === 0) {
+          useLobbyStore.getState().applyRoomDeleted(leavingRoomId);
+        }
       } catch (err) {
         console.warn("Backend leave notice:", err);
       }
     }
-  }, [currentRoom?.id, resetVoiceState, leaveRoom]);
+}, [currentRoom?.id, currentRoom?.participants?.length, currentRoom?.currentSlots, resetVoiceState, leaveRoom]);
 
 
-  return {
-    room: currentRoom,
-    isMuted,
-    isDeafened,
-    isScreenSharing,
-    handRaised,
-    networkLatency,
-    speakingMap,
-    audioLevels,
-    formattedDuration: formatDuration(callDurationSeconds),
-    toggleMute,
-    toggleDeafen,
-    toggleScreenShare,
-    setScreenSharing,
-    toggleHandRaised,
-    localStream,
-    remotePeers,
-    remoteScreenStream,
-    isSocketConnected,
-    connectionStatus,
-    mediaError,
-    isRetryingMic,
-    retryMicrophone,
-    audioPlaybackBlocked,
-    iceDiagnostic,
-    isRetryingIce,
-    retryIceLookup,
-    dismissIceDiagnostic,
-    getDiagnosticsSnapshot,
-    resumeRemoteAudio,
-    shareScreen,
-    switchAudioInput,
-    leaveRoom: handleLeave,
-  };
+return {
+  room: currentRoom,
+  isMuted,
+  isDeafened,
+  isScreenSharing,
+  handRaised,
+  networkLatency,
+  speakingMap,
+  audioLevels,
+  formattedDuration: formatDuration(callDurationSeconds),
+  toggleMute,
+  toggleDeafen,
+  toggleScreenShare,
+  setScreenSharing,
+  toggleHandRaised,
+  localStream,
+  remotePeers,
+  remoteScreenStream,
+  remoteScreenStreams,
+  isSocketConnected,
+  connectionStatus,
+  mediaError,
+  isRetryingMic,
+  retryMicrophone,
+  audioPlaybackBlocked,
+  iceDiagnostic,
+  isRetryingIce,
+  retryIceLookup,
+  dismissIceDiagnostic,
+  getDiagnosticsSnapshot,
+  resumeRemoteAudio,
+  shareScreen,
+  switchAudioInput,
+  leaveRoom: handleLeave,
+};
 }

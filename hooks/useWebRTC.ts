@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { webrtcMeshManager, RemotePeerMedia } from "@/lib/webrtc";
 import type { IceDiagnosticState } from "@/lib/ice";
 import { classifyMicError, type MicError } from "@/lib/media-errors.mjs";
@@ -34,7 +34,12 @@ export function useWebRTC(roomId?: string) {
 
   const [localStream, setStream] = useState<MediaStream | null>(null);
   const [remotePeers, setRemotePeers] = useState<RemotePeerMedia[]>([]);
-  const [remoteScreenStream, setRemoteScreenStream] = useState<{ userId: string; stream: MediaStream } | null>(null);
+  const [remoteScreenStreams, setRemoteScreenStreams] = useState<Record<string, MediaStream>>({});
+  const remoteScreenStream = useMemo(() => {
+    const entries = Object.entries(remoteScreenStreams);
+    if (entries.length === 0) return null;
+    return { userId: entries[0][0], stream: entries[0][1] };
+  }, [remoteScreenStreams]);
   const [isSocketConnected, setIsSocketConnected] = useState<boolean>(false);
   const [connectionStatus, setConnectionStatus] = useState<"idle" | "connecting" | "connected">("idle");
   const [mediaError, setMediaError] = useState<MicError | null>(null);
@@ -96,7 +101,7 @@ export function useWebRTC(roomId?: string) {
           const unsub = unsubs.pop();
           try {
             unsub?.();
-          } catch {}
+          } catch { }
         }
       };
 
@@ -163,7 +168,12 @@ export function useWebRTC(roomId?: string) {
           socketService.onEvent("room.member_left", (data: RoomMemberLeftDTO) => {
             if (!mounted || data.roomId !== roomId) return;
             setRemotePeers((prev) => prev.filter((p) => p.socketId !== data.socketId));
-            setRemoteScreenStream((prev) => (prev?.userId === data.userId ? null : prev));
+            setRemoteScreenStreams((prev) => {
+              if (!prev[data.userId]) return prev;
+              const next = { ...prev };
+              delete next[data.userId];
+              return next;
+            });
             removeParticipant(data.userId);
           })
         );
@@ -190,8 +200,18 @@ export function useWebRTC(roomId?: string) {
         const handleScreenShare = (data: ScreenShareDTO, isSharing: boolean) => {
           if (!mounted || data.roomId !== roomId) return;
           updateParticipant(data.userId, { isScreenSharing: isSharing });
-          if (!isSharing) {
-            setRemoteScreenStream((prev) => (prev?.userId === data.userId ? null : prev));
+          if (isSharing) {
+            const existing = webrtcMeshManager.getRemoteScreenStream(data.userId);
+            if (existing) {
+              setRemoteScreenStreams((prev) => ({ ...prev, [data.userId]: existing }));
+            }
+          } else {
+            setRemoteScreenStreams((prev) => {
+              if (!prev[data.userId]) return prev;
+              const next = { ...prev };
+              delete next[data.userId];
+              return next;
+            });
           }
         };
 
@@ -237,10 +257,15 @@ export function useWebRTC(roomId?: string) {
         webrtcMeshManager.onRemoteScreenStream = (data) => {
           if (!mounted) return;
           if (data.stream) {
-            setRemoteScreenStream({ userId: data.userId, stream: data.stream });
+            setRemoteScreenStreams((prev) => ({ ...prev, [data.userId]: data.stream! }));
             updateParticipant(data.userId, { isScreenSharing: true });
           } else {
-            setRemoteScreenStream((prev) => (prev?.userId === data.userId ? null : prev));
+            setRemoteScreenStreams((prev) => {
+              if (!prev[data.userId]) return prev;
+              const next = { ...prev };
+              delete next[data.userId];
+              return next;
+            });
             updateParticipant(data.userId, { isScreenSharing: false });
           }
         };
@@ -249,7 +274,12 @@ export function useWebRTC(roomId?: string) {
         webrtcMeshManager.onPeerDisconnected = (socketId, peerUserId) => {
           if (!mounted) return;
           setRemotePeers((prev) => prev.filter((p) => p.socketId !== socketId));
-          setRemoteScreenStream((prev) => (prev?.userId === peerUserId ? null : prev));
+          setRemoteScreenStreams((prev) => {
+            if (!prev[peerUserId]) return prev;
+            const next = { ...prev };
+            delete next[peerUserId];
+            return next;
+          });
           removeParticipant(peerUserId);
         };
 
@@ -298,7 +328,7 @@ export function useWebRTC(roomId?: string) {
             isDeafened: curDeafened,
             handRaised: curHand,
           })
-          .catch(() => {});
+          .catch(() => { });
 
         // Measure network mesh latency periodically
         latencyTimer = setInterval(async () => {
@@ -310,6 +340,9 @@ export function useWebRTC(roomId?: string) {
         return cleanupListeners;
       } catch (err) {
         cleanupListeners();
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
         console.error("[useWebRTC] Failed to initialize WebRTC mesh:", err);
         if (mounted) {
           setMediaError(classifyMicError(err));
@@ -357,7 +390,7 @@ export function useWebRTC(roomId?: string) {
         isDeafened: curDeafened,
         handRaised: curHand,
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [isMuted, hasJoinedRoom, roomId, user?.id, updateParticipant]);
 
   // 3. React to isDeafened changes (gated on hasJoinedRoom)
@@ -378,7 +411,7 @@ export function useWebRTC(roomId?: string) {
         isDeafened,
         handRaised: curHand,
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [isDeafened, hasJoinedRoom, roomId, user?.id, updateParticipant]);
 
   // 4. React to handRaised changes (gated on hasJoinedRoom)
@@ -398,7 +431,7 @@ export function useWebRTC(roomId?: string) {
         isDeafened: curDeafened,
         handRaised,
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [handRaised, hasJoinedRoom, roomId, user?.id, updateParticipant]);
 
   // 5. Real-time microphone audio level analyzer and speaking detector (shared AudioContext)
@@ -411,13 +444,13 @@ export function useWebRTC(roomId?: string) {
       if (sourceRef.current) {
         try {
           sourceRef.current.disconnect();
-        } catch {}
+        } catch { }
         sourceRef.current = null;
       }
       if (analyserRef.current) {
         try {
           analyserRef.current.disconnect();
-        } catch {}
+        } catch { }
         analyserRef.current = null;
       }
     };
@@ -544,6 +577,7 @@ export function useWebRTC(roomId?: string) {
     localStream,
     remotePeers,
     remoteScreenStream,
+    remoteScreenStreams,
     isSocketConnected,
     connectionStatus,
     mediaError,

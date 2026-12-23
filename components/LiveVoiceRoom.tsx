@@ -30,6 +30,8 @@ import {
   Wifi,
   RefreshCw,
   Activity,
+  Monitor,
+  MonitorOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { motion, AnimatePresence } from "framer-motion";
@@ -110,6 +112,7 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
     audioLevels,
     localStream,
     remoteScreenStream,
+    remoteScreenStreams,
     isSocketConnected,
     mediaError,
     audioPlaybackBlocked,
@@ -198,6 +201,9 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
   const screenStreamRef = useRef<MediaStream | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement>(null);
   const remoteScreenVideoRef = useRef<HTMLVideoElement>(null);
+  const [selectedScreenUserId, setSelectedScreenUserId] = useState<string | null>(null);
+  const [screenShareAllowed, setScreenShareAllowed] = useState<boolean>(true);
+  const [isScreenPolicyPending, setIsScreenPolicyPending] = useState(false);
   const [copiedSeatIndex, setCopiedSeatIndex] = useState<number | null>(null);
   const effectiveHostId = currentRoom?.host?.id ?? room.host?.id;
   const isHost = Boolean(user?.id && effectiveHostId === user.id);
@@ -402,20 +408,27 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
     if (screenStream) {
       screenStream.getTracks().forEach((t) => t.stop());
       setScreenStream(null);
+      setSelectedScreenUserId((prev) => (prev === "local" ? null : prev));
       await shareScreen(null);
       setScreenSharing(false);
     } else {
+      if (!screenShareAllowed && !isHost) {
+        toast.error("Screen sharing is currently disabled by the host.");
+        return;
+      }
       try {
         const stream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
           audio: true,
         });
         setScreenStream(stream);
+        setSelectedScreenUserId("local");
         await shareScreen(stream);
         setScreenSharing(true);
 
         stream.getVideoTracks()[0].onended = async () => {
           setScreenStream(null);
+          setSelectedScreenUserId((prev) => (prev === "local" ? null : prev));
           await shareScreen(null);
           setScreenSharing(false);
         };
@@ -424,6 +437,64 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
       }
     }
   };
+
+  // Subscribe to host screen-share policy changes & forced stop targeting us
+  useEffect(() => {
+    const activeRoomId = currentRoom?.id || room.id;
+    const unsubPolicy = socketService.onEvent("screen_share.policy_updated", (data) => {
+      if (!data || data.roomId !== activeRoomId) return;
+      setScreenShareAllowed(Boolean(data.allowed));
+      if (!data.allowed && !isHost && screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+        setScreenStream(null);
+        setSelectedScreenUserId((prev) => (prev === "local" ? null : prev));
+        void shareScreen(null);
+        setScreenSharing(false);
+        toast.info("Host disabled screen sharing for participants.");
+      }
+    });
+    const unsubStopped = socketService.onEvent("screen_share.stopped", (data) => {
+      if (!data || data.roomId !== activeRoomId) return;
+      if (data.userId === user?.id && screenStreamRef.current) {
+        screenStreamRef.current.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+        setScreenStream(null);
+        setSelectedScreenUserId((prev) => (prev === "local" ? null : prev));
+        void shareScreen(null);
+        setScreenSharing(false);
+        toast.info("Host stopped your screen share.");
+      } else if (data.userId === selectedScreenUserId) {
+        setSelectedScreenUserId(null);
+      }
+    });
+    return () => {
+      unsubPolicy();
+      unsubStopped();
+    };
+  }, [currentRoom?.id, room.id, isHost, user?.id, selectedScreenUserId, shareScreen, setScreenSharing]);
+
+  const activeSharers = React.useMemo(() => {
+    const list: Array<{ key: string; userId: string; label: string; isLocal: boolean; stream: MediaStream }> = [];
+    if (screenStream) {
+      list.push({ key: "local", userId: user?.id || "local", label: "You", isLocal: true, stream: screenStream });
+    }
+    const roomParts = currentRoom?.participants || room.participants || [];
+    Object.entries(remoteScreenStreams || {}).forEach(([uid, stream]) => {
+      const p = roomParts.find((item) => item.id === uid);
+      list.push({
+        key: uid,
+        userId: uid,
+        label: p?.name || "Participant",
+        isLocal: false,
+        stream,
+      });
+    });
+    return list;
+  }, [screenStream, remoteScreenStreams, user?.id, currentRoom?.participants, room.participants]);
+
+  const activeScreenItem =
+    activeSharers.find((item) => item.key === selectedScreenUserId) || activeSharers[0] || null;
 
   const handleCopyInvite = (seatIndex: number) => {
     if (typeof window !== "undefined") {
@@ -699,30 +770,20 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
             disabled={Boolean(typedMediaError && (!typedMediaError.retryable || isRetryingMic))}
             title={typedMediaError ? "Microphone unavailable — retry" : isMuted ? "Unmute microphone" : "Mute microphone"}
             aria-label={typedMediaError ? "Microphone unavailable — retry" : isMuted ? "Unmute microphone" : "Mute microphone"}
-            className={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs transition-colors shadow-md cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+            className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl border transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
               typedMediaError
-                ? "bg-red-500/15 text-red-200 border border-red-500/40 hover:bg-red-500/25"
+                ? "bg-red-500/15 text-red-200 border-red-500/40 hover:bg-red-500/25"
                 : !isMuted
-                  ? "bg-[#22c55e] text-[#003915] hover:bg-[#4be277] shadow-[0_0_12px_rgba(34,197,94,0.35)]"
-                  : "bg-[#242a32] text-[#ef4444] border border-[#ef4444]/40 hover:bg-[#2f353d]"
+                  ? "bg-[#22c55e] border-[#22c55e] text-[#003915] hover:bg-[#4be277] shadow-[0_0_12px_rgba(34,197,94,0.35)]"
+                  : "bg-[#242a32] text-[#ef4444] border-[#ef4444]/40 hover:bg-[#2f353d]"
             }`}
           >
             {typedMediaError ? (
-              <>
-                <MicOff className="w-3.5 h-3.5 text-[#ef4444]" />
-                <span className="hidden sm:inline">Mic Unavailable</span>
-              </>
+              <MicOff className="w-4 h-4 text-[#ef4444]" />
             ) : !isMuted ? (
-              <>
-                <TacticalEqualizer isActive={true} barCount={3} size="sm" color="#003915" />
-                <Mic className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Transmitting</span>
-              </>
+              <Mic className="w-4 h-4" />
             ) : (
-              <>
-                <MicOff className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Muted</span>
-              </>
+              <MicOff className="w-4 h-4" />
             )}
           </motion.button>
 
@@ -745,32 +806,26 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
           <motion.button
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.95 }}
+            disabled={!screenShareAllowed && !isHost && !screenStream}
             onClick={handleToggleScreenShare}
-            className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl border transition-colors cursor-pointer ${
+            className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               screenStream || isScreenSharing
                 ? "bg-[#22c55e]/20 border-[#22c55e] text-[#22c55e]"
                 : "bg-[#1a2027] border-[#2a3340] text-[#dde3ed] hover:bg-[#242a32]"
             }`}
-            title="Share screen / window"
+            title={
+              !screenShareAllowed && !isHost && !screenStream
+                ? "Screen sharing is disabled by the host"
+                : screenStream
+                ? "Stop sharing screen"
+                : "Share screen / window"
+            }
           >
-            <Share2 className="w-4 h-4" />
-          </motion.button>
-
-          {/* Raise Hand Toggle */}
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            onClick={toggleHandRaised}
-            aria-pressed={handRaised}
-            className={`flex items-center gap-1 p-1.5 sm:p-2 rounded-lg sm:rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-              handRaised
-                ? "bg-[#eab308]/20 border-[#eab308] text-[#eab308]"
-                : "bg-[#1a2027] border-[#2a3340] text-[#dde3ed] hover:bg-[#242a32]"
-            }`}
-            title={handRaised ? "Lower Hand" : "Raise Hand"}
-          >
-            <Hand className="w-4 h-4" />
-            {handRaised && <span className="hidden sm:inline">Raised</span>}
+            {!screenShareAllowed && !isHost && !screenStream ? (
+              <MonitorOff className="w-4 h-4" />
+            ) : (
+              <Share2 className="w-4 h-4" />
+            )}
           </motion.button>
 
           {/* Dev-Only WebRTC Diagnostics Toggle */}
@@ -949,61 +1004,85 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 md:gap-5 items-start">
         {/* ================= PARTICIPANT STAGE (col-span-8) ================= */}
         <section className="lg:col-span-8 flex flex-col gap-3 min-w-0">
-          {/* Live Screen Share Stream (WebRTC DisplayMedia: Local or Remote) */}
-          {(screenStream || remoteScreenStream) && (
+          {/* Live Screen Share Stream (Multi-user WebRTC DisplayMedia) */}
+          {activeScreenItem && (
             <motion.div
               initial={{ opacity: 0, y: -10, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, scale: 0.98 }}
               className="w-full bg-[#0d1217] border border-[#22c55e]/50 rounded-xl sm:rounded-2xl p-2.5 sm:p-3 shadow-2xl relative flex flex-col gap-2 overflow-hidden"
             >
-              <div className="flex items-center justify-between px-2 pt-0.5 text-xs text-[#94a3b8]">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#22c55e] animate-ping" />
-                  <span className="font-bold text-[#dde3ed] text-xs sm:text-sm">
-                    {screenStream
+              <div className="flex items-center justify-between gap-2 px-2 pt-0.5 text-xs text-[#94a3b8] flex-wrap">
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  <span className="w-2 h-2 rounded-full bg-[#22c55e] animate-ping shrink-0" />
+                  <span className="font-bold text-[#dde3ed] text-xs sm:text-sm truncate">
+                    {activeScreenItem.isLocal
                       ? "You are sharing your screen"
-                      : "Shared Screen Stream (Remote Peer)"}
+                      : `${activeScreenItem.label}'s Screen`}
                   </span>
+                  {activeSharers.length > 1 && (
+                    <div className="flex items-center gap-1 ml-1">
+                      {activeSharers.map((sharer) => (
+                        <button
+                          key={sharer.key}
+                          type="button"
+                          onClick={() => setSelectedScreenUserId(sharer.key)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                            activeScreenItem.key === sharer.key
+                              ? "bg-[#22c55e]/20 border-[#22c55e] text-[#22c55e]"
+                              : "bg-[#1a2027] border-[#2a3340] text-[#94a3b8] hover:text-[#dde3ed]"
+                          }`}
+                        >
+                          {sharer.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                {screenStream && (
+                {activeScreenItem.isLocal ? (
                   <button
                     onClick={handleToggleScreenShare}
                     className="px-2.5 py-1 rounded-lg bg-[#ef4444]/20 hover:bg-[#ef4444]/30 text-[#ef4444] font-semibold transition-colors cursor-pointer text-xs"
                   >
                     Stop Sharing
                   </button>
-                )}
+                ) : isHost ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await socketService.setScreenShare(currentRoom?.id || room.id, false, activeScreenItem.userId);
+                        toast.success(`Stopped ${activeScreenItem.label}'s screen share.`);
+                      } catch (err: any) {
+                        toast.error(err?.message || "Failed to stop screen share.");
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#ef4444]/20 hover:bg-[#ef4444]/30 text-[#ef4444] font-semibold transition-colors cursor-pointer text-xs flex items-center gap-1"
+                  >
+                    <MonitorOff className="w-3.5 h-3.5" />
+                    Stop Share
+                  </button>
+                ) : null}
               </div>
               <div className="relative rounded-lg sm:rounded-xl overflow-hidden bg-black aspect-video max-h-[460px] flex items-center justify-center border border-[#2a3340]">
-                {screenStream ? (
-                  <video
-                    ref={(el) => {
+                <video
+                  key={activeScreenItem.key}
+                  ref={(el) => {
+                    if (activeScreenItem.isLocal) {
                       (screenVideoRef as any).current = el;
-                      if (el && screenStream && el.srcObject !== screenStream) {
-                        el.srcObject = screenStream;
-                        el.play().catch(() => {});
-                      }
-                    }}
-                    autoPlay
-                    playsInline
-                    muted
-                    className="w-full h-full object-contain"
-                  />
-                ) : remoteScreenStream ? (
-                  <video
-                    ref={(el) => {
+                    } else {
                       (remoteScreenVideoRef as any).current = el;
-                      if (el && remoteScreenStream.stream && el.srcObject !== remoteScreenStream.stream) {
-                        el.srcObject = remoteScreenStream.stream;
-                        el.play().catch(() => {});
-                      }
-                    }}
-                    autoPlay
-                    playsInline
-                    className="w-full h-full object-contain"
-                  />
-                ) : null}
+                    }
+                    if (el && activeScreenItem.stream && el.srcObject !== activeScreenItem.stream) {
+                      el.srcObject = activeScreenItem.stream;
+                      el.play().catch(() => {});
+                    }
+                  }}
+                  autoPlay
+                  playsInline
+                  muted={activeScreenItem.isLocal}
+                  className="w-full h-full object-contain"
+                />
               </div>
             </motion.div>
           )}
@@ -1017,6 +1096,44 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
                 <span className="text-[11px] text-[#94a3b8] hidden sm:inline">• Manage conversation flow and participant access</span>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isScreenPolicyPending}
+                  onClick={async () => {
+                    const activeRoomId = currentRoom?.id || room.id;
+                    const nextAllowed = !screenShareAllowed;
+                    setIsScreenPolicyPending(true);
+                    try {
+                      const ack = await socketService.setScreenSharePolicy(activeRoomId, nextAllowed);
+                      setScreenShareAllowed(Boolean(ack?.allowed ?? nextAllowed));
+                      toast.success(
+                        nextAllowed
+                          ? "Participants can share their screen."
+                          : "Screen sharing disabled for participants."
+                      );
+                    } catch (err: any) {
+                      toast.error(err?.message || "Failed to update screen share policy.");
+                    } finally {
+                      setIsScreenPolicyPending(false);
+                    }
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                    !screenShareAllowed
+                      ? "bg-[#ef4444]/20 border-[#ef4444] text-[#ef4444]"
+                      : "bg-[#242a32] border-[#2a3340] text-[#94a3b8] hover:text-[#dde3ed]"
+                  }`}
+                >
+                  {isScreenPolicyPending ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : screenShareAllowed ? (
+                    <Monitor className="w-3.5 h-3.5" />
+                  ) : (
+                    <MonitorOff className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {screenShareAllowed ? "Screen Share On" : "Screen Share Off"}
+                  </span>
+                </button>
                 <button
                   type="button"
                   disabled={isLockPending}
@@ -1186,28 +1303,46 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1 bg-[#090f15]/80 px-1.5 py-0.5 rounded-md border border-[#2a3340]">
-                      {speakerActive ? (
-                        <>
-                          <TacticalEqualizer isActive={true} barCount={3} size="sm" />
-                          <span className="text-[#22c55e] font-bold text-[9px] uppercase tracking-wide">
-                            Live
-                          </span>
-                        </>
-                      ) : p.isMuted ? (
-                        <>
+                    <div className="flex items-center gap-1.5">
+                      {(p.isScreenSharing || (isCurrentUser && Boolean(screenStream)) || Boolean(remoteScreenStreams?.[p.id])) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedScreenUserId(isCurrentUser ? "local" : p.id);
+                          }}
+                          title={isCurrentUser ? "View your screen share" : `View ${p.name}'s screen`}
+                          className="flex items-center gap-1 bg-[#22c55e]/15 hover:bg-[#22c55e]/25 px-1.5 py-0.5 rounded-md border border-[#22c55e]/50 text-[#22c55e] text-[9px] font-bold uppercase cursor-pointer transition-colors"
+                        >
+                          <Monitor className="w-2.5 h-2.5" />
+                          <span>Screen</span>
+                        </button>
+                      )}
+                      {isHost && !isCurrentUser && (p.isScreenSharing || Boolean(remoteScreenStreams?.[p.id])) && (
+                        <button
+                          type="button"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            try {
+                              await socketService.setScreenShare(currentRoom?.id || room.id, false, p.id);
+                              toast.success(`Stopped ${p.name}'s screen share.`);
+                            } catch (err: any) {
+                              toast.error(err?.message || "Failed to stop screen share.");
+                            }
+                          }}
+                          title={`Stop ${p.name}'s screen share`}
+                          className="p-1 rounded bg-[#242a32] hover:bg-[#ef4444]/20 text-[#94a3b8] hover:text-[#ef4444] transition-colors border border-[#2a3340] cursor-pointer"
+                        >
+                          <MonitorOff className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                      {p.isMuted && !speakerActive && (
+                        <div className="flex items-center gap-1 bg-[#090f15]/80 px-1.5 py-0.5 rounded-md border border-[#2a3340]">
                           <MicOff className="w-2.5 h-2.5 text-[#ef4444]" />
                           <span className="text-[#ef4444] font-medium text-[9px] uppercase">
                             Muted
                           </span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 className="w-2.5 h-2.5 text-[#94a3b8]" />
-                          <span className="text-[#94a3b8] font-medium text-[9px] uppercase">
-                            Listening
-                          </span>
-                        </>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1261,13 +1396,8 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
                       Native: {p.nativeLanguage || "English"}
                     </span>
 
-                    {speakerActive ? (
+                    {speakerActive && (
                       <TacticalEqualizer isActive={true} barCount={4} size="sm" />
-                    ) : (
-                      <div className="flex items-center gap-1 text-[10px] text-[#94a3b8]">
-                        <Headphones className="w-3 h-3" />
-                        <span>Connected</span>
-                      </div>
                     )}
                   </div>
                 </motion.div>

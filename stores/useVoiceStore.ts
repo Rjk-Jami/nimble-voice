@@ -58,13 +58,21 @@ export const useVoiceStore = create<VoiceState>((set) => ({
     })),
 
   resetVoiceState: () =>
-    set({
-      isMuted: false,
-      isDeafened: false,
-      isScreenSharing: false,
-      handRaised: false,
-      localStream: null,
-      speakingMap: {},
-      audioLevels: {},
-    }),
+      set((state) => {
+  if (state.localStream) {
+    state.localStream.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
+  }
+  return {
+    isMuted: false,
+    isDeafened: false,
+    isScreenSharing: false,
+    handRaised: false,
+    localStream: null,
+    speakingMap: {},
+    audioLevels: {},
+  };
+}),
 }));
