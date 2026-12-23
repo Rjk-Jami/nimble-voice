@@ -10,30 +10,41 @@ import { VoiceRoom } from "@/types";
 import { useEffect, useMemo } from "react";
 import useSWR from "swr";
 import { socketService } from "@/lib/socket";
+import type {
+  PresenceDTO,
+  RoomDeletedDTO,
+  RoomLobbyUpdateDTO,
+  RoomSettingsUpdatedDTO,
+  RoomSummaryDTO,
+  ServerEventEnvelope,
+  VoiceSpeakingChangedDTO,
+} from "@/types/socket";
 
 export function useRooms() {
-  const {
-    rooms: storeRooms,
-    searchQuery,
-    selectedLanguage,
-    activeFilter,
-    liveStats,
-    setRooms,
-    setLiveStats,
-    setSearchQuery,
-    setSelectedLanguage,
-    setActiveFilter,
-    addRoom,
-    updateRoom,
-    removeRoom,
-  } = useLobbyStore();
+  const roomsById = useLobbyStore((s) => s.roomsById);
+  const onlineCount = useLobbyStore((s) => s.onlineCount);
+  const searchQuery = useLobbyStore((s) => s.searchQuery);
+  const selectedLanguage = useLobbyStore((s) => s.selectedLanguage);
+  const activeFilter = useLobbyStore((s) => s.activeFilter);
+
+  const mergeServerRooms = useLobbyStore((s) => s.mergeServerRooms);
+  const applyRoomCreated = useLobbyStore((s) => s.applyRoomCreated);
+  const applyRoomUpdated = useLobbyStore((s) => s.applyRoomUpdated);
+  const applyRoomDeleted = useLobbyStore((s) => s.applyRoomDeleted);
+  const setOnlineCount = useLobbyStore((s) => s.setOnlineCount);
+  const setSearchQuery = useLobbyStore((s) => s.setSearchQuery);
+  const setSelectedLanguage = useLobbyStore((s) => s.setSelectedLanguage);
+  const setActiveFilter = useLobbyStore((s) => s.setActiveFilter);
 
   const user = useAuthStore((s) => s.user);
   const joinRoomInStore = useRoomStore((s) => s.joinRoom);
+  const setCurrentRoom = useRoomStore((s) => s.setCurrentRoom);
 
-  // SWR synchronization for active rooms
+  // 1. SWR Cold Bootstrap & Reconnect Revalidation (Zero Polling)
   const { data: serverResponse, mutate } = useSWR<any>(API_PATHS.ROOMS.LIST, {
-    refreshInterval: 10000,
+    refreshInterval: 0,
+    revalidateOnFocus: false,
+    revalidateOnReconnect: true,
   });
 
   // Extract raw rooms array from backend { rooms: [...], pagination: {...} } or array
@@ -42,129 +53,125 @@ export function useRooms() {
     const rawList = Array.isArray(serverResponse)
       ? serverResponse
       : Array.isArray(serverResponse?.rooms)
-      ? serverResponse.rooms
-      : null;
+        ? serverResponse.rooms
+        : null;
     return rawList ? rawList.map(normalizeRoom) : null;
   }, [serverResponse]);
 
-  // Sync server rooms to lobby store
+  // Merge server rooms monotonically without clobbering active updates or resurrecting deleted rooms
   useEffect(() => {
     if (serverRooms && Array.isArray(serverRooms)) {
-      setRooms(serverRooms);
+      mergeServerRooms(serverRooms);
     }
-  }, [serverRooms, setRooms]);
+  }, [serverRooms, mergeServerRooms]);
 
-  // SWR synchronization for platform telemetry / live stats
-  const { data: serverStats } = useSWR<any>(API_PATHS.NETWORK.STATS, {
-    refreshInterval: 15000,
-  });
-
+  // 2. Real-time Socket.IO global presence and lobby room state updates
   useEffect(() => {
-    if (serverStats) {
-      setLiveStats({
-        onlineCount: serverStats.onlineCount ?? serverStats.online_users ?? 1,
-        activeRoomsCount:
-          serverStats.activeRoomsCount ??
-          serverStats.active_rooms ??
-          (serverRooms?.length || (Array.isArray(storeRooms) ? storeRooms.length : 0)),
-        liveLanguagesCount:
-          serverStats.liveLanguagesCount ??
-          serverStats.active_languages ??
-          1,
-      });
-    }
-  }, [serverStats, setLiveStats, serverRooms, storeRooms]);
+    socketService.connect();
+    socketService.joinLobby().catch(() => { });
 
-  // Real-time Socket.IO global presence and lobby room state updates
-  useEffect(() => {
-    const socket = socketService.connect();
-    socketService.joinLobby();
-
-    const handlePresenceUpdate = (payload: any) => {
-      if (!payload) return;
-      setLiveStats({
-        onlineCount: payload.onlineCount ?? payload.online_count,
-        activeRoomsCount: payload.activeRoomsCount ?? payload.active_rooms,
-        liveLanguagesCount: payload.liveLanguagesCount ?? payload.live_languages,
-      });
-    };
-
-    const handleRoomCreated = (payload: any) => {
-      if (!payload) return;
-      const raw = payload.room || payload;
-      if (raw && (raw.id || raw.ID)) {
-        addRoom(normalizeRoom(raw));
+    const handlePresence = (payload: PresenceDTO) => {
+      if (payload && typeof payload.onlineCount === "number") {
+        setOnlineCount(payload.onlineCount);
       }
     };
 
-    const handleRoomUpdated = (payload: any) => {
-      if (!payload) return;
-      const roomId = payload.roomId || payload.room_id || payload.id || payload.ID;
-      if (!roomId) return;
+    const handleRoomCreated = (
+      payload: RoomSummaryDTO,
+      env?: ServerEventEnvelope<RoomSummaryDTO, "lobby.room_created">
+    ) => {
+      if (!payload?.id) return;
+      applyRoomCreated(normalizeRoom(payload), env?.version);
+    };
+
+    const handleRoomUpdated = (
+      payload: RoomLobbyUpdateDTO,
+      env?: ServerEventEnvelope<RoomLobbyUpdateDTO, "lobby.room_updated">
+    ) => {
+      if (!payload?.roomId) return;
       const updates: Partial<VoiceRoom> = {};
-      if (payload.currentSlots !== undefined) updates.currentSlots = payload.currentSlots;
-      if (payload.current_slots !== undefined) updates.currentSlots = payload.current_slots;
-      if (payload.hasFreeSeats !== undefined) updates.hasFreeSeats = payload.hasFreeSeats;
-      if (payload.has_free_seats !== undefined) updates.hasFreeSeats = payload.has_free_seats;
-      if (payload.status !== undefined) updates.status = payload.status;
-      if (payload.participants !== undefined) updates.participants = payload.participants;
-      updateRoom(roomId, updates);
-    };
-
-    const handleRoomDeleted = (payload: any) => {
-      if (!payload) return;
-      const roomId = payload.roomId || payload.room_id || payload.id || payload.ID;
-      if (roomId) {
-        removeRoom(roomId);
+      if (typeof payload.currentSlots === "number") {
+        updates.currentSlots = payload.currentSlots;
       }
+      if (typeof payload.maxSlots === "number" && payload.maxSlots > 0) {
+        updates.maxSlots = payload.maxSlots;
+      }
+      if (typeof payload.hasFreeSeats === "boolean") {
+        updates.hasFreeSeats = payload.isLocked ? false : payload.hasFreeSeats;
+      } else if (typeof payload.isLocked === "boolean" && payload.isLocked) {
+        updates.hasFreeSeats = false;
+      }
+      if (typeof payload.status === "string" && payload.status.length > 0) {
+        updates.status = payload.status as RoomStatus;
+      }
+      applyRoomUpdated(payload.roomId, updates, env?.version);
     };
 
-    const handleSpeakingChanged = (payload: any) => {
-      if (!payload) return;
-      const roomId = payload.roomId || payload.room_id;
-      const userId = payload.userId || payload.user_id;
-      if (!roomId || !userId) return;
-      const currentRooms = useLobbyStore.getState().rooms;
-      const room = currentRooms.find((r) => r.id === roomId);
+    const handleRoomDeleted = (
+      payload: RoomDeletedDTO,
+      env?: ServerEventEnvelope<RoomDeletedDTO, "lobby.room_deleted">
+    ) => {
+      if (!payload?.roomId) return;
+      applyRoomDeleted(payload.roomId, env?.version);
+    };
+
+    const handleRoomSettingsUpdated = (
+      payload: RoomSettingsUpdatedDTO,
+      env?: ServerEventEnvelope<RoomSettingsUpdatedDTO, "room.settings_updated">
+    ) => {
+      if (!payload?.roomId) return;
+      const updates: Partial<VoiceRoom> = {};
+      if (typeof payload.title === "string") updates.title = payload.title;
+      if (typeof payload.topic === "string") updates.topic = payload.topic;
+      if (typeof payload.status === "string") {
+        updates.status = payload.status as RoomStatus;
+      }
+      if (typeof payload.maxSlots === "number" && payload.maxSlots > 0) {
+        updates.maxSlots = payload.maxSlots;
+      }
+      if (typeof payload.hasFreeSeats === "boolean") {
+        updates.hasFreeSeats = payload.hasFreeSeats;
+      }
+      applyRoomUpdated(payload.roomId, updates, env?.version);
+      useRoomStore.getState().updateRoomSettings(payload.roomId, updates);
+    };
+
+    const handleSpeakingChanged = (payload: VoiceSpeakingChangedDTO) => {
+      if (!payload?.roomId || !payload?.userId) return;
+      const room = useLobbyStore.getState().roomsById[payload.roomId];
       if (room && room.participants) {
-        const isSpeaking = Boolean(payload.isSpeaking ?? payload.speaking);
         const updatedParticipants = room.participants.map((p) =>
-          p.id === userId ? { ...p, isSpeaking } : p
+          p.id === payload.userId ? { ...p, isSpeaking: payload.isSpeaking } : p
         );
-        updateRoom(roomId, { participants: updatedParticipants });
+        applyRoomUpdated(payload.roomId, { participants: updatedParticipants });
       }
     };
 
-    socket.on("presence:update", handlePresenceUpdate);
-    socket.on("lobby:stats-update", handlePresenceUpdate);
-    socket.on("lobby:room-created", handleRoomCreated);
-    socket.on("lobby:room-updated", handleRoomUpdated);
-    socket.on("lobby:room-deleted", handleRoomDeleted);
-    socket.on("lobby:room-removed", handleRoomDeleted);
-    socket.on("voice:speaking-changed", handleSpeakingChanged);
+    const unsubs: Array<() => void> = [
+      socketService.onEvent("presence.snapshot", handlePresence),
+      socketService.onEvent("presence.updated", handlePresence),
+      socketService.onEvent("lobby.room_created", handleRoomCreated),
+      socketService.onEvent("lobby.room_updated", handleRoomUpdated),
+      socketService.onEvent("lobby.room_deleted", handleRoomDeleted),
+      socketService.onEvent("room.settings_updated", handleRoomSettingsUpdated),
+      socketService.onEvent("voice.speaking_changed", handleSpeakingChanged),
+    ];
 
     return () => {
-      socket.off("presence:update", handlePresenceUpdate);
-      socket.off("lobby:stats-update", handlePresenceUpdate);
-      socket.off("lobby:room-created", handleRoomCreated);
-      socket.off("lobby:room-updated", handleRoomUpdated);
-      socket.off("lobby:room-deleted", handleRoomDeleted);
-      socket.off("lobby:room-removed", handleRoomDeleted);
-      socket.off("voice:speaking-changed", handleSpeakingChanged);
-      socketService.leaveLobby();
+      unsubs.forEach((unsub) => unsub());
+      socketService.leaveLobby().catch(() => { });
     };
-  }, [setLiveStats, addRoom, updateRoom, removeRoom]);
+  }, [
+    setOnlineCount,
+    applyRoomCreated,
+    applyRoomUpdated,
+    applyRoomDeleted,
+  ]);
 
-  // Guaranteed flat array of VoiceRoom items for filtering
+  // Guaranteed flat array of VoiceRoom items derived from normalized roomsById
   const roomsList = useMemo<VoiceRoom[]>(() => {
-    if (Array.isArray(serverRooms) && serverRooms.length > 0) {
-      return serverRooms;
-    }
-    if (Array.isArray(storeRooms) && storeRooms.length > 0) {
-      return storeRooms;
-    }
-    return [];
-  }, [serverRooms, storeRooms]);
+    return Object.values(roomsById);
+  }, [roomsById]);
 
   // Filter computation
   const filteredRooms = useMemo(() => {
@@ -194,6 +201,53 @@ export function useRooms() {
       return true;
     });
   }, [roomsList, selectedLanguage, searchQuery, activeFilter]);
+
+  // Derived live stats for backward compatibility with LobbyView
+  const liveStats = useMemo(() => {
+    const uniqueLanguages = new Set<string>();
+    roomsList.forEach((r) => {
+      if (r.language) uniqueLanguages.add(r.language);
+    });
+    return {
+      onlineCount: onlineCount ?? 0,
+      activeRoomsCount: roomsList.length,
+      liveLanguagesCount: uniqueLanguages.size,
+    };
+  }, [onlineCount, roomsList]);
+
+  // Helper to ensure guest JWT exists before calling protected endpoints
+  const ensureAuthToken = async () => {
+    if (typeof window === "undefined") return null;
+    let token =
+      sessionStorage.getItem("nimble_guest_token") ||
+      localStorage.getItem("token") ||
+      localStorage.getItem("nimble_auth_token");
+    if (!token) {
+      try {
+        const guestRes: any = await apiClient.post(API_PATHS.AUTH.GUEST_LOGIN, {
+          name: user?.name || "Guest Learner",
+          nativeLanguage: user?.nativeLanguage || "English",
+          learningLanguage: user?.learningLanguage || "Spanish",
+        });
+        if (guestRes?.token) {
+          const safeToken = String(guestRes.token);
+          token = safeToken;
+          sessionStorage.setItem("nimble_guest_token", safeToken);
+          socketService.connect();
+          if (guestRes?.user) {
+            useAuthStore.setState({
+              user: normalizeUser(guestRes.user),
+              isAuthenticated: false,
+              isGuest: true,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn("Guest session init notice:", err);
+      }
+    }
+    return token;
+  };
 
   // Create room helper
   const createRoom = async (input: CreateRoomInput, hostUser: any) => {
@@ -238,21 +292,7 @@ export function useRooms() {
       messages: [],
     };
 
-    // Optimistic local update
-    addRoom(newRoom);
-    joinRoomInStore(newRoom, hostUser);
-    mutate(
-      (curr: any) => {
-        if (curr && Array.isArray(curr.rooms)) {
-          return { ...curr, rooms: [newRoom, ...curr.rooms] };
-        }
-        if (Array.isArray(curr)) {
-          return [newRoom, ...curr];
-        }
-        return { rooms: [newRoom, ...roomsList] };
-      },
-      false
-    );
+    let createdRoom: VoiceRoom = newRoom;
 
     // Persist to backend database via Go REST API
     try {
@@ -260,47 +300,52 @@ export function useRooms() {
       const res: any = await apiClient.post(API_PATHS.ROOMS.CREATE, input);
       if (res?.room) {
         const normalized = normalizeRoom(res.room);
-        newRoom.id = normalized.id;
+        createdRoom = {
+          ...normalized,
+          host: hostUser ? normalizeUser(hostUser) : normalized.host,
+          participants: [
+            {
+              ...(hostUser ? normalizeUser(hostUser) : normalized.host),
+              isHost: true,
+              isSpeaking: false,
+              isMuted: false,
+              isDeafened: false,
+              handRaised: false,
+            },
+          ],
+        };
       }
-      mutate();
     } catch (err) {
       console.warn("Backend room persistence notice:", err);
     }
 
-    return newRoom;
-  };
-
-  // Helper to ensure guest JWT exists before calling protected endpoints
-  const ensureAuthToken = async () => {
-    if (typeof window === "undefined") return null;
-    let token =
-      localStorage.getItem("token") ||
-      localStorage.getItem("nimble_auth_token");
-    if (!token) {
-      try {
-        const guestRes: any = await apiClient.post(API_PATHS.AUTH.GUEST_LOGIN, {
-          name: user?.name || "Guest Learner",
-          nativeLanguage: user?.nativeLanguage || "English",
-          learningLanguage: user?.learningLanguage || "Spanish",
-        });
-        if (guestRes?.token) {
-          const safeToken = String(guestRes.token);
-          token = safeToken;
-          localStorage.setItem("token", safeToken);
-          localStorage.setItem("nimble_auth_token", safeToken);
-          if (guestRes?.user) {
-            useAuthStore.setState({
-              user: normalizeUser(guestRes.user),
-              isAuthenticated: false,
-              isGuest: true,
-            });
-          }
+    // Bind LiveVoiceRoom / WebRTC / chat to the persisted DB room ID
+    applyRoomCreated(createdRoom);
+    setCurrentRoom(createdRoom);
+    joinRoomInStore(createdRoom, hostUser);
+    mutate(
+      (curr: any) => {
+        if (curr && Array.isArray(curr.rooms)) {
+          return {
+            ...curr,
+            rooms: [
+              createdRoom,
+              ...curr.rooms.filter((r: any) => r.id !== createdRoom.id),
+            ],
+          };
         }
-      } catch (err) {
-        console.warn("Guest session init notice:", err);
-      }
-    }
-    return token;
+        if (Array.isArray(curr)) {
+          return [
+            createdRoom,
+            ...curr.filter((r: any) => r.id !== createdRoom.id),
+          ];
+        }
+        return { rooms: [createdRoom, ...roomsList] };
+      },
+      false
+    );
+
+    return createdRoom;
   };
 
   const joinRoom = async (room: VoiceRoom) => {
@@ -310,7 +355,6 @@ export function useRooms() {
       await apiClient.post(API_PATHS.ROOMS.JOIN(room.id));
     } catch (err: any) {
       if (err?.response?.status === 404) {
-        // If room is an initial local lobby room not yet in database, audio mesh connects directly
         console.info(
           `[Room] Room ${room.id} is active in local audio mesh mode.`
         );
@@ -319,7 +363,6 @@ export function useRooms() {
       }
     }
   };
-
 
   return {
     rooms: filteredRooms,
