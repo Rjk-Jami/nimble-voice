@@ -5,12 +5,12 @@ export { cn } from "cn";
  * automatically removing null, undefined, and empty string properties.
  */
 export function buildQueryString(params?: Record<string, any> | null): string {
-  if (!params) return "";
-  const query = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== "") {
-      query.append(key, String(value));
-    }
-  });
-  return query.toString();
+	if (!params) return "";
+	const query = new URLSearchParams();
+	Object.entries(params).forEach(([key, value]) => {
+		if (value !== undefined && value !== null && value !== "") {
+			query.append(key, String(value));
+		}
+	});
+	return query.toString();
 }

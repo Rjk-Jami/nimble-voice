@@ -8,29 +8,29 @@
 let sharedAudioContext: AudioContext | null = null;
 
 export function getSharedAudioContext(): AudioContext | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
+	if (typeof window === "undefined") {
+		return null;
+	}
 
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
+	const AudioCtx =
+		window.AudioContext ||
+		(window as unknown as { webkitAudioContext?: typeof AudioContext })
+			.webkitAudioContext;
 
-  if (!AudioCtx) {
-    return null;
-  }
+	if (!AudioCtx) {
+		return null;
+	}
 
-  if (!sharedAudioContext || sharedAudioContext.state === "closed") {
-    sharedAudioContext = new AudioCtx();
-  }
+	if (!sharedAudioContext || sharedAudioContext.state === "closed") {
+		sharedAudioContext = new AudioCtx();
+	}
 
-  return sharedAudioContext;
+	return sharedAudioContext;
 }
 
 export async function resumeSharedAudioContext(): Promise<void> {
-  const ctx = getSharedAudioContext();
-  if (ctx && ctx.state === "suspended") {
-    await ctx.resume();
-  }
+	const ctx = getSharedAudioContext();
+	if (ctx && ctx.state === "suspended") {
+		await ctx.resume();
+	}
 }
