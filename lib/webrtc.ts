@@ -1,6 +1,5 @@
 "use client";
 
-import { User } from "@/types/user";
 import type {
 	RoomMemberJoinedDTO,
 	RoomMemberLeftDTO,
@@ -9,6 +8,7 @@ import type {
 	WebRTCIceCandidateDTO,
 	WebRTCOfferDTO,
 } from "@/types/socket";
+import { User } from "@/types/user";
 import {
 	getSharedAudioContext,
 	resumeSharedAudioContext,
@@ -101,7 +101,7 @@ export class WebRTCMeshManager {
 		}
 	> = new Map();
 
-	constructor() {}
+	constructor() { }
 
 	/**
 	 * Determine W3C Perfect Negotiation politeness deterministically
@@ -121,8 +121,8 @@ export class WebRTCMeshManager {
 			isSecureContext: isBrowser ? Boolean(window.isSecureContext) : true,
 			hasGetUserMedia: Boolean(
 				typeof navigator !== "undefined" &&
-					navigator.mediaDevices &&
-					typeof navigator.mediaDevices.getUserMedia === "function",
+				navigator.mediaDevices &&
+				typeof navigator.mediaDevices.getUserMedia === "function",
 			),
 		};
 	}
@@ -354,42 +354,49 @@ export class WebRTCMeshManager {
 		this.screenStream = stream;
 		const videoTrack = stream ? stream.getVideoTracks()[0] : null;
 
-		for (const [socketId, pc] of this.peers.entries()) {
-			try {
-				const transceivers = pc.getTransceivers();
-				const videoTransceiver = transceivers.find(
-					(t) =>
-						t.receiver.track.kind === "video" ||
-						t.sender.track?.kind === "video",
-				);
-
-				if (videoTransceiver) {
-					if (videoTrack && stream) {
-						await videoTransceiver.sender.replaceTrack(videoTrack);
-						videoTransceiver.direction = "sendrecv";
-						await this.createOfferToPeer(socketId, "");
-					} else {
-						await videoTransceiver.sender.replaceTrack(null);
-						videoTransceiver.direction = "recvonly";
-						await this.createOfferToPeer(socketId, "");
-					}
-				} else if (videoTrack && stream) {
-					pc.addTrack(videoTrack, stream);
-					await this.createOfferToPeer(socketId, "");
-				}
-			} catch (err) {
-				console.warn(
-					`[WebRTC] Failed to update screen share track for peer ${socketId}:`,
-					err,
-				);
-			}
-		}
-
+		// Notify room participants immediately so their UI can open a loading/skeleton state
+		// while WebRTC renegotiation completes in the background.
 		if (this.roomId) {
 			socketService.setScreenShare(this.roomId, !!stream).catch((err) => {
 				console.warn("[WebRTC] Screen share ack warning:", err);
 			});
 		}
+
+		const peerTasks = Array.from(this.peers.entries()).map(
+			async ([socketId, pc]) => {
+				try {
+					const targetUserId = this.socketUserMap.get(socketId) || "";
+					const transceivers = pc.getTransceivers();
+					const videoTransceiver = transceivers.find(
+						(t) =>
+							t.receiver.track.kind === "video" ||
+							t.sender.track?.kind === "video",
+					);
+
+					if (videoTransceiver) {
+						if (videoTrack && stream) {
+							await videoTransceiver.sender.replaceTrack(videoTrack);
+							videoTransceiver.direction = "sendrecv";
+							await this.createOfferToPeer(socketId, targetUserId);
+						} else {
+							await videoTransceiver.sender.replaceTrack(null);
+							videoTransceiver.direction = "recvonly";
+							await this.createOfferToPeer(socketId, targetUserId);
+						}
+					} else if (videoTrack && stream) {
+						pc.addTrack(videoTrack, stream);
+						await this.createOfferToPeer(socketId, targetUserId);
+					}
+				} catch (err) {
+					console.warn(
+						`[WebRTC] Failed to update screen share track for peer ${socketId}:`,
+						err,
+					);
+				}
+			},
+		);
+
+		await Promise.allSettled(peerTasks);
 	}
 
 	/**
@@ -416,7 +423,7 @@ export class WebRTCMeshManager {
 
 	/** Retry remote audio playback after an explicit user gesture. */
 	public async resumeRemoteAudio(): Promise<void> {
-		await resumeSharedAudioContext().catch(() => {});
+		await resumeSharedAudioContext().catch(() => { });
 		const results = await Promise.allSettled(
 			Array.from(this.audioElements.values()).map(async (audio) => {
 				audio.muted = this.isDeafened;
@@ -483,7 +490,7 @@ export class WebRTCMeshManager {
 				this.joinEpoch !== epoch
 			) {
 				this.clearSignalingListeners();
-				socketService.leaveRoom(roomId).catch(() => {});
+				socketService.leaveRoom(roomId).catch(() => { });
 			}
 		} catch (err) {
 			this.clearSignalingListeners();
@@ -505,7 +512,7 @@ export class WebRTCMeshManager {
 		this.signalingUnsubs.forEach((unsub) => {
 			try {
 				unsub();
-			} catch {}
+			} catch { }
 		});
 		this.signalingUnsubs = [];
 	}
@@ -693,7 +700,7 @@ export class WebRTCMeshManager {
 		if (pc) {
 			try {
 				pc.close();
-			} catch {}
+			} catch { }
 			this.peers.delete(targetSocketId);
 		}
 
@@ -1021,6 +1028,17 @@ export class WebRTCMeshManager {
 							err,
 						);
 					});
+
+				// If a renegotiation (e.g. screen share) was deferred while not stable, flush it now
+				if (this.pendingRenegotiation.get(senderSocketId)) {
+					this.pendingRenegotiation.delete(senderSocketId);
+					await this.createOfferToPeer(
+						senderSocketId,
+						this.socketUserMap.get(senderSocketId) || "",
+						false,
+						epoch,
+					);
+				}
 			} else {
 				console.warn(
 					`[WebRTC] Skipping answer creation: signalingState is '${pc.signalingState}', expected 'have-remote-offer'`,
@@ -1193,7 +1211,7 @@ export class WebRTCMeshManager {
 			try {
 				existing.source.disconnect();
 				existing.analyser.disconnect();
-			} catch {}
+			} catch { }
 			this.peerAnalysers.delete(socketId);
 		}
 	}
@@ -1382,9 +1400,9 @@ export class WebRTCMeshManager {
 		// 5. Notify socket server only on explicit leave (not Strict Mode cleanup)
 		if (notifyServer) {
 			if (this.roomId) {
-				socketService.leaveRoom(this.roomId).catch(() => {});
+				socketService.leaveRoom(this.roomId).catch(() => { });
 			} else {
-				socketService.leaveRoom().catch(() => {});
+				socketService.leaveRoom().catch(() => { });
 			}
 		}
 		this.roomId = null;
