@@ -1,21 +1,21 @@
 "use client";
 
-import { apiClient } from "@/lib/axios";
-import { buildQueryString } from "@/lib/utils";
 import { toast } from "sonner";
 import useSWR, { SWRConfiguration } from "swr";
+import { apiClient } from "@/lib/axios";
+import { buildQueryString } from "@/lib/utils";
 
 export interface FetchConfig<T = any> {
-  listUrl?: string;
-  detailUrl?: string;
-  createUrl?: string;
-  updateUrlBase?: string;
-  deleteUrlBase?: string;
-  entityName?: string;
-  options?: SWRConfiguration;
-  externalMutate?: () => void;
-  /** Optional custom data unwrapper if API structure deviates from standard */
-  dataExtractor?: (raw: any) => T[];
+	listUrl?: string;
+	detailUrl?: string;
+	createUrl?: string;
+	updateUrlBase?: string;
+	deleteUrlBase?: string;
+	entityName?: string;
+	options?: SWRConfiguration;
+	externalMutate?: () => void;
+	/** Optional custom data unwrapper if API structure deviates from standard */
+	dataExtractor?: (raw: any) => T[];
 }
 
 const EMPTY_DATA: any[] = [];
@@ -25,190 +25,197 @@ const EMPTY_DATA: any[] = [];
  * Completely decouples frontend presentation components from network/API logic.
  */
 export function useFetch<T = any>(
-  config: FetchConfig<T>,
-  params: Record<string, any> | null = {},
-  options?: SWRConfiguration
+	config: FetchConfig<T>,
+	params: Record<string, any> | null = {},
+	options?: SWRConfiguration,
 ) {
-  const {
-    listUrl,
-    detailUrl,
-    createUrl,
-    updateUrlBase,
-    deleteUrlBase,
-    entityName = "Item",
-    options: configOptions,
-    externalMutate,
-    dataExtractor,
-  } = config;
+	const {
+		listUrl,
+		detailUrl,
+		createUrl,
+		updateUrlBase,
+		deleteUrlBase,
+		entityName = "Item",
+		options: configOptions,
+		externalMutate,
+		dataExtractor,
+	} = config;
 
-  const swrOptions = options || configOptions;
+	const swrOptions = options || configOptions;
 
-  // Build query string cleanly, omitting undefined/null/empty strings
-  const { page, limit, ...rest } = params || {};
-  const queryParams = {
-    ...(page !== undefined && { page }),
-    ...(limit !== undefined && { limit }),
-    ...rest,
-  };
+	// Build query string cleanly, omitting undefined/null/empty strings
+	const { page, limit, ...rest } = params || {};
+	const queryParams = {
+		...(page !== undefined && { page }),
+		...(limit !== undefined && { limit }),
+		...rest,
+	};
 
-  const queryString = buildQueryString(queryParams);
+	const queryString = buildQueryString(queryParams);
 
-  // Key resolves to detailUrl if provided without listUrl, or listUrl with query string
-  const activeUrl = listUrl || detailUrl;
-  const key =
-    activeUrl && params !== null
-      ? `${activeUrl}${queryString ? `?${queryString}` : ""}`
-      : null;
+	// Key resolves to detailUrl if provided without listUrl, or listUrl with query string
+	const activeUrl = listUrl || detailUrl;
+	const key =
+		activeUrl && params !== null
+			? `${activeUrl}${queryString ? `?${queryString}` : ""}`
+			: null;
 
-  const { data, error, isLoading, isValidating, mutate } = useSWR(
-    key,
-    async (url: string) => {
-      const res = await apiClient.get(url);
-      return res;
-    },
-    swrOptions
-  );
+	const { data, error, isLoading, isValidating, mutate } = useSWR(
+		key,
+		async (url: string) => {
+			const res = await apiClient.get(url);
+			return res;
+		},
+		swrOptions,
+	);
 
-  const handleExternalMutate = () => {
-    if (typeof externalMutate === "function") {
-      externalMutate();
-    }
-  };
+	const handleExternalMutate = () => {
+		if (typeof externalMutate === "function") {
+			externalMutate();
+		}
+	};
 
-  // POST: Create entity
-  const create = async (payload: any, isMultiPart = false, showToast = true) => {
-    const targetUrl = createUrl || listUrl;
-    if (!targetUrl) throw new Error("createUrl / listUrl is not configured");
+	// POST: Create entity
+	const create = async (
+		payload: any,
+		isMultiPart = false,
+		showToast = true,
+	) => {
+		const targetUrl = createUrl || listUrl;
+		if (!targetUrl) throw new Error("createUrl / listUrl is not configured");
 
-    try {
-      const useMultipart = isMultiPart || payload instanceof FormData;
-      const res: any = useMultipart
-        ? await apiClient.post(targetUrl, payload, {
-            headers: { "Content-Type": "multipart/form-data" },
-          })
-        : await apiClient.post(targetUrl, payload);
+		try {
+			const useMultipart = isMultiPart || payload instanceof FormData;
+			const res: any = useMultipart
+				? await apiClient.post(targetUrl, payload, {
+						headers: { "Content-Type": "multipart/form-data" },
+					})
+				: await apiClient.post(targetUrl, payload);
 
-      await mutate();
-      handleExternalMutate();
+			await mutate();
+			handleExternalMutate();
 
-      if (showToast) {
-        if (res?.message) {
-          toast.success(res.message);
-        } else {
-          toast.success(`${entityName} created successfully`);
-        }
-      }
-      return res;
-    } catch (err: any) {
-      const errorMsg =
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        `Failed to create ${entityName.toLowerCase()}`;
-      toast.error(errorMsg);
-      return null;
-    }
-  };
+			if (showToast) {
+				if (res?.message) {
+					toast.success(res.message);
+				} else {
+					toast.success(`${entityName} created successfully`);
+				}
+			}
+			return res;
+		} catch (err: any) {
+			const errorMsg =
+				err?.response?.data?.error ||
+				err?.response?.data?.message ||
+				`Failed to create ${entityName.toLowerCase()}`;
+			toast.error(errorMsg);
+			return null;
+		}
+	};
 
-  // PUT / PATCH: Update entity
-  const update = async (
-    id: string,
-    payload: any,
-    isMultiPart = false,
-    showToast = true,
-    method: "put" | "patch" = "patch"
-  ) => {
-    const baseUrl = updateUrlBase || listUrl;
-    if (!baseUrl) throw new Error("updateUrlBase is not configured");
+	// PUT / PATCH: Update entity
+	const update = async (
+		id: string,
+		payload: any,
+		isMultiPart = false,
+		showToast = true,
+		method: "put" | "patch" = "patch",
+	) => {
+		const baseUrl = updateUrlBase || listUrl;
+		if (!baseUrl) throw new Error("updateUrlBase is not configured");
 
-    try {
-      const useMultipart = isMultiPart || payload instanceof FormData;
-      const targetUrl = `${baseUrl}/${id}`;
-      const res: any = useMultipart
-        ? await apiClient[method](targetUrl, payload, {
-            headers: { "Content-Type": "multipart/form-data" },
-          })
-        : await apiClient[method](targetUrl, payload);
+		try {
+			const useMultipart = isMultiPart || payload instanceof FormData;
+			const targetUrl = `${baseUrl}/${id}`;
+			const res: any = useMultipart
+				? await apiClient[method](targetUrl, payload, {
+						headers: { "Content-Type": "multipart/form-data" },
+					})
+				: await apiClient[method](targetUrl, payload);
 
-      await mutate();
-      handleExternalMutate();
+			await mutate();
+			handleExternalMutate();
 
-      if (showToast) {
-        if (res?.message) {
-          toast.success(res.message);
-        } else {
-          toast.success(`${entityName} updated successfully`);
-        }
-      }
-      return res;
-    } catch (err: any) {
-      const errorMsg =
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        `Failed to update ${entityName.toLowerCase()}`;
-      toast.error(errorMsg);
-      return null;
-    }
-  };
+			if (showToast) {
+				if (res?.message) {
+					toast.success(res.message);
+				} else {
+					toast.success(`${entityName} updated successfully`);
+				}
+			}
+			return res;
+		} catch (err: any) {
+			const errorMsg =
+				err?.response?.data?.error ||
+				err?.response?.data?.message ||
+				`Failed to update ${entityName.toLowerCase()}`;
+			toast.error(errorMsg);
+			return null;
+		}
+	};
 
-  // DELETE: Remove entity
-  const remove = async (id: string, showToast = true) => {
-    const baseUrl = deleteUrlBase || listUrl;
-    if (!baseUrl) throw new Error("deleteUrlBase is not configured");
+	// DELETE: Remove entity
+	const remove = async (id: string, showToast = true) => {
+		const baseUrl = deleteUrlBase || listUrl;
+		if (!baseUrl) throw new Error("deleteUrlBase is not configured");
 
-    try {
-      const targetUrl = `${baseUrl}/${id}`;
-      const res: any = await apiClient.delete(targetUrl);
+		try {
+			const targetUrl = `${baseUrl}/${id}`;
+			const res: any = await apiClient.delete(targetUrl);
 
-      await mutate();
-      handleExternalMutate();
+			await mutate();
+			handleExternalMutate();
 
-      if (showToast) {
-        if (res?.message) {
-          toast.success(res.message);
-        } else {
-          toast.success(`${entityName} deleted successfully`);
-        }
-      }
-      return res;
-    } catch (err: any) {
-      const errorMsg =
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        `Failed to delete ${entityName.toLowerCase()}`;
-      toast.error(errorMsg);
-      return null;
-    }
-  };
+			if (showToast) {
+				if (res?.message) {
+					toast.success(res.message);
+				} else {
+					toast.success(`${entityName} deleted successfully`);
+				}
+			}
+			return res;
+		} catch (err: any) {
+			const errorMsg =
+				err?.response?.data?.error ||
+				err?.response?.data?.message ||
+				`Failed to delete ${entityName.toLowerCase()}`;
+			toast.error(errorMsg);
+			return null;
+		}
+	};
 
-  // Dynamic extraction of collection or single record
-  const rawDataAny = data as any;
-  const resolvedList: T[] = dataExtractor
-    ? dataExtractor(rawDataAny)
-    : (rawDataAny?.rooms ||
-       rawDataAny?.data?.list ||
-       rawDataAny?.data ||
-       (Array.isArray(rawDataAny) ? rawDataAny : EMPTY_DATA)) as T[];
+	// Dynamic extraction of collection or single record
+	const rawDataAny = data as any;
+	const resolvedList: T[] = dataExtractor
+		? dataExtractor(rawDataAny)
+		: ((rawDataAny?.rooms ||
+				rawDataAny?.data?.list ||
+				rawDataAny?.data ||
+				(Array.isArray(rawDataAny) ? rawDataAny : EMPTY_DATA)) as T[]);
 
-  const resolvedTotal =
-    rawDataAny?.pagination?.total ||
-    rawDataAny?.totalCount ||
-    rawDataAny?.total ||
-    rawDataAny?.data?.total_count ||
-    resolvedList.length;
+	const resolvedTotal =
+		rawDataAny?.pagination?.total ||
+		rawDataAny?.totalCount ||
+		rawDataAny?.total ||
+		rawDataAny?.data?.total_count ||
+		resolvedList.length;
 
-  return {
-    data: resolvedList,
-    singleData: (rawDataAny?.room || rawDataAny?.user || rawDataAny?.data || rawDataAny) as T,
-    totalCount: resolvedTotal,
-    pagination: rawDataAny?.pagination,
-    error,
+	return {
+		data: resolvedList,
+		singleData: (rawDataAny?.room ||
+			rawDataAny?.user ||
+			rawDataAny?.data ||
+			rawDataAny) as T,
+		totalCount: resolvedTotal,
+		pagination: rawDataAny?.pagination,
+		error,
 
-    isLoading,
-    isValidating,
-    mutate,
-    create,
-    update,
-    remove,
-    rawData: data,
-  };
+		isLoading,
+		isValidating,
+		mutate,
+		create,
+		update,
+		remove,
+		rawData: data,
+	};
 }
