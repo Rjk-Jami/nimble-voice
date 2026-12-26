@@ -38,6 +38,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { FloatingReactionItem, FloatingReactions } from "./motion/FloatingReaction";
 import { MotionButton } from "./motion/MotionButton";
 import { TacticalEqualizer } from "./motion/TacticalEqualizer";
+import { UserAvatar } from "./UserAvatar";
 import { SpeakingRipple } from "./motion/SpeakingRipple";
 import { ImageLightbox } from "./ImageLightbox";
 import { socketService } from "@/lib/socket";
@@ -1359,13 +1360,11 @@ export function LiveVoiceRoom({ room }: LiveVoiceRoomProps) {
                             : "bg-[#242a32]"
                         }`}
                       >
-                        <img
-                          src={
-                            p.avatarUrl ||
-                            "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80"
-                          }
+                        <UserAvatar
+                          name={p.name}
+                          src={p.avatarUrl}
                           alt={p.name}
-                          className="w-full h-full object-cover rounded-full"
+                          className="w-full h-full rounded-full text-sm"
                         />
                       </div>
 

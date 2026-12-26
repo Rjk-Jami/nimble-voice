@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useUIStore, useRoomStore, useAuthStore, useVoiceStore } from "@/stores";
 import { Coffee, Settings } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { TabGlider } from "./motion/TabGlider";
 import { TacticalEqualizer } from "./motion/TacticalEqualizer";
+import { UserAvatar } from "./UserAvatar";
 import { OnlineLearners } from "@/components/OnlineLearners";
 
 const NAV_TABS = [
@@ -31,6 +32,11 @@ export function Navbar() {
   const currentRoom = useRoomStore((s) => s.currentRoom);
   const isMuted = useVoiceStore((s) => s.isMuted);
   const isSpeaking = useVoiceStore((s) => (user?.id ? !!s.speakingMap[user.id] : false));
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   // Initialize client-side user from localStorage after initial hydration
   useEffect(() => {
@@ -152,14 +158,11 @@ export function Navbar() {
               title={`${user?.name || "Profile"} (Your Account)`}
               suppressHydrationWarning
             >
-              <img
-                src={
-                  user?.avatarUrl ||
-                  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80"
-                }
+              <UserAvatar
+                name={isMounted ? user?.name : "Guest Learner"}
+                src={isMounted ? user?.avatarUrl : ""}
                 alt="Profile avatar"
-                className="w-8 h-8 rounded-full object-cover border border-[#2a3340]"
-                suppressHydrationWarning
+                className="w-8 h-8 rounded-full border border-[#2a3340] text-xs"
               />
               <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#22c55e] ring-2 ring-[#161c23]"></span>
             </motion.button>

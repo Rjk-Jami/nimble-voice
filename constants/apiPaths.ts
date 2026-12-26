@@ -12,7 +12,10 @@ export const API_PATHS = {
     PROFILE: "/api/auth/profile",
     REGISTER: "/api/auth/register",
     LOGIN: "/api/auth/login",
+    GOOGLE_LOGIN: "/api/auth/google",
+    REFRESH: "/api/auth/refresh",
     LOGOUT: "/api/auth/logout",
+    LOGOUT_ALL: "/api/auth/logout-all",
   },
 
   // 2. Voice Rooms CRUD & Lifecycle

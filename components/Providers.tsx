@@ -2,6 +2,7 @@
 
 import React from "react";
 import { SWRConfig } from "swr";
+import { GoogleOAuthProvider } from "@react-oauth/google";
 import { swrGlobalConfig } from "@/lib/swr-config";
 import { Toaster } from "sonner";
 
@@ -9,8 +10,10 @@ interface ProvidersProps {
   children: React.ReactNode;
 }
 
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+
 export function Providers({ children }: ProvidersProps) {
-  return (
+  const content = (
     <SWRConfig value={swrGlobalConfig}>
       {children}
       <Toaster
@@ -27,5 +30,15 @@ export function Providers({ children }: ProvidersProps) {
         }}
       />
     </SWRConfig>
+  );
+
+  if (!GOOGLE_CLIENT_ID) {
+    return content;
+  }
+
+  return (
+    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
+      {content}
+    </GoogleOAuthProvider>
   );
 }

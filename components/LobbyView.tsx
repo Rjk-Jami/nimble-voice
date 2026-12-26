@@ -11,6 +11,7 @@ import { TabGlider } from "./motion/TabGlider";
 import { MotionCard } from "./motion/MotionCard";
 import { SpeakingRipple } from "./motion/SpeakingRipple";
 import { TacticalEqualizer } from "./motion/TacticalEqualizer";
+import { UserAvatar } from "./UserAvatar";
 import { OnlineLearners } from "@/components/OnlineLearners";
 
 export function LobbyView() {
@@ -310,13 +311,11 @@ export function LobbyView() {
                                 : "border-[#161c23]"
                                 }`}
                             >
-                              <img
-                                src={
-                                  participant.avatarUrl ||
-                                  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80"
-                                }
+                              <UserAvatar
+                                name={participant.name}
+                                src={participant.avatarUrl}
                                 alt={participant.name}
-                                className="w-full h-full rounded-full object-cover"
+                                className="w-full h-full rounded-full text-xs"
                               />
                             </div>
                             {participant.isSpeaking && (

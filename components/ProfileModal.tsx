@@ -7,6 +7,7 @@ import { User, Flame, Award, Sliders, Edit2, Check, Radio, Sparkles } from "luci
 import { LANGUAGE_FLAGS, Language } from "@/enums";
 import { MotionButton } from "./motion/MotionButton";
 import { MotionModal } from "./motion/MotionModal";
+import { UserAvatar } from "./UserAvatar";
 
 export function ProfileModal() {
   const isProfileOpen = useUIStore((s) => s.isProfileOpen);
@@ -93,13 +94,11 @@ export function ProfileModal() {
             <div className="flex flex-col sm:flex-row items-center sm:items-start justify-between bg-[#1a2027] border border-[#2a3340] p-4 rounded-xl gap-4">
               <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 text-center sm:text-left">
                 <div className="relative shrink-0">
-                  <img
-                    src={
-                      user.avatarUrl ||
-                      `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(user.name)}`
-                    }
+                  <UserAvatar
+                    name={user.name}
+                    src={user.avatarUrl}
                     alt={user.name}
-                    className="w-16 h-16 rounded-full object-cover border-2 border-[#22c55e]"
+                    className="w-16 h-16 rounded-full border-2 border-[#22c55e] text-xl"
                   />
                   <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-[#22c55e] border-2 border-[#1a2027]"></span>
                 </div>

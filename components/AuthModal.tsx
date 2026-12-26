@@ -7,6 +7,15 @@ import { MotionModal } from "./motion/MotionModal";
 import { MotionButton } from "./motion/MotionButton";
 import { TabGlider } from "./motion/TabGlider";
 import { LogIn, UserPlus, Sparkles, Mail, Lock, User, ShieldCheck } from "lucide-react";
+import { GoogleLogin } from "@react-oauth/google";
+import { toast } from "sonner";
+import { apiClient } from "@/lib/axios";
+import { API_PATHS } from "@/constants/apiPaths";
+import { normalizeUser } from "@/lib/normalize";
+import { setPresenceAuthenticated } from "@/lib/presence/auth-events";
+import { socketService } from "@/lib/socket";
+
+const HAS_GOOGLE_CLIENT_ID = Boolean(process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID);
 
 export function AuthModal() {
   const { isAuthOpen, authMode, closeAuthModal, openAuthModal } = useUIStore();
@@ -24,6 +33,9 @@ export function AuthModal() {
     const res: any = await login(email, password);
     if (res?.user) {
       updateUserStore({ ...res.user, isGuest: false });
+      socketService.disconnect();
+      socketService.connect();
+      socketService.joinLobby().catch(() => {});
       closeAuthModal();
       resetForm();
     }
@@ -35,6 +47,9 @@ export function AuthModal() {
     const res: any = await register(name, email, password);
     if (res?.user) {
       updateUserStore({ ...res.user, isGuest: false });
+      socketService.disconnect();
+      socketService.connect();
+      socketService.joinLobby().catch(() => {});
       closeAuthModal();
       resetForm();
     }
@@ -46,6 +61,38 @@ export function AuthModal() {
       updateUserStore(res.user);
       closeAuthModal();
       resetForm();
+    }
+  };
+
+  const handleGoogleSuccess = async (credential?: string) => {
+    if (!credential) {
+      toast.error("Google did not return a valid credential.");
+      return;
+    }
+    try {
+      const res: any = await apiClient.post(API_PATHS.AUTH.GOOGLE_LOGIN, { credential });
+      if (res?.token && res?.user) {
+        try {
+          sessionStorage.removeItem("nimble_guest_token");
+          sessionStorage.removeItem("nimble_voice_guest");
+          localStorage.setItem("token", String(res.token));
+          localStorage.setItem("nimble_auth_token", String(res.token));
+        } catch {}
+        setPresenceAuthenticated(true);
+        const normalized = normalizeUser({ ...res.user, isGuest: false });
+        try {
+          localStorage.setItem("nimble_voice_user", JSON.stringify(normalized));
+        } catch {}
+        useAuthStore.getState().login(normalized);
+        socketService.disconnect();
+        socketService.connect();
+        socketService.joinLobby().catch(() => {});
+        toast.success(`Welcome, ${normalized.name}!`);
+        closeAuthModal();
+        resetForm();
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || "Google Sign-In failed.");
     }
   };
 
@@ -223,6 +270,24 @@ export function AuthModal() {
           </span>
           <div className="flex-1 h-px bg-[#2a3340]"></div>
         </div>
+
+        {/* Google Sign-In Button */}
+        {HAS_GOOGLE_CLIENT_ID && (
+          <div className="flex justify-center w-full">
+            <GoogleLogin
+              onSuccess={(res) => {
+                void handleGoogleSuccess(res.credential);
+              }}
+              onError={() => {
+                toast.error("Google Sign-In was cancelled or failed.");
+              }}
+              theme="filled_black"
+              shape="pill"
+              size="large"
+              width="360"
+            />
+          </div>
+        )}
 
         {/* Guest Start Button */}
         <button

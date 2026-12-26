@@ -258,10 +258,20 @@ export function useAuthApi() {
     {}
   );
 
-  const saveToken = (token: string) => {
+  const saveToken = (token: string, isGuestSession = false) => {
     if (typeof window !== "undefined" && token) {
-      localStorage.setItem("token", token);
-      localStorage.setItem("nimble_auth_token", token);
+      try {
+        if (isGuestSession) {
+          sessionStorage.setItem("nimble_guest_token", token);
+          localStorage.removeItem("token");
+          localStorage.removeItem("nimble_auth_token");
+        } else {
+          sessionStorage.removeItem("nimble_guest_token");
+          sessionStorage.removeItem("nimble_voice_guest");
+          localStorage.setItem("token", token);
+          localStorage.setItem("nimble_auth_token", token);
+        }
+      } catch {}
       setPresenceAuthenticated(true);
     }
   };
@@ -276,7 +286,7 @@ export function useAuthApi() {
       });
 
       if (res?.token) {
-        saveToken(res.token);
+        saveToken(res.token, true);
       }
 
       toast.success("Guest session active");
@@ -293,7 +303,7 @@ export function useAuthApi() {
     try {
       const res: any = await apiClient.post("/api/auth/login", { email, password });
       if (res?.token) {
-        saveToken(res.token);
+        saveToken(res.token, false);
       }
       toast.success("Logged in successfully");
       await fetchResult.mutate();
@@ -309,7 +319,7 @@ export function useAuthApi() {
     try {
       const res: any = await apiClient.post("/api/auth/register", { name, email, password });
       if (res?.token) {
-        saveToken(res.token);
+        saveToken(res.token, false);
       }
       toast.success("Registration successful");
       await fetchResult.mutate();
@@ -324,8 +334,12 @@ export function useAuthApi() {
     setPresenceAuthenticated(false);
     apiClient.post(API_PATHS.AUTH.LOGOUT).catch(() => {});
     if (typeof window !== "undefined") {
-      localStorage.removeItem("token");
-      localStorage.removeItem("nimble_auth_token");
+      try {
+        sessionStorage.removeItem("nimble_guest_token");
+        sessionStorage.removeItem("nimble_voice_guest");
+        localStorage.removeItem("token");
+        localStorage.removeItem("nimble_auth_token");
+      } catch {}
     }
     toast.info("Logged out");
     fetchResult.mutate({ authenticated: false, user: null } as any, false);
