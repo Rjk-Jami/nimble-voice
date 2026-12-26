@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { Participant, User, VoiceRoom } from "@/types";
+import { Participant, VoiceRoom } from "@/types/room";
+import { User } from "@/types/user";
 import { useAuthStore } from "./useAuthStore";
 
 interface RoomState {

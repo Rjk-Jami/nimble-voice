@@ -12,8 +12,9 @@ import {
 } from "lucide-react";
 import React, { useState } from "react";
 import { LANGUAGE_FLAGS, Language } from "@/enums";
-import { useUserProfileApi } from "@/hooks";
-import { useAuthStore, useUIStore } from "@/stores";
+import { useUserProfileApi } from "@/hooks/useApi";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { useUIStore } from "@/stores/useUIStore";
 import { MotionButton } from "./motion/MotionButton";
 import { MotionModal } from "./motion/MotionModal";
 import { UserAvatar } from "./UserAvatar";

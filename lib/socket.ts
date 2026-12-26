@@ -1,7 +1,7 @@
 "use client";
 
 import { io, Socket } from "socket.io-client";
-import { ENV } from "@/constants";
+import { ENV } from "@/constants/constant";
 import {
 	CANONICAL_SERVER_EVENTS,
 	createCommandTracker,

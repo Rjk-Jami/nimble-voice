@@ -5,12 +5,10 @@ import { Coffee, Settings } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { OnlineLearners } from "@/components/OnlineLearners";
-import {
-	useAuthStore,
-	useRoomStore,
-	useUIStore,
-	useVoiceStore,
-} from "@/stores";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { useRoomStore } from "@/stores/useRoomStore";
+import { useUIStore } from "@/stores/useUIStore";
+import { useVoiceStore } from "@/stores/useVoiceStore";
 import { TabGlider } from "./motion/TabGlider";
 import { TacticalEqualizer } from "./motion/TacticalEqualizer";
 import { UserAvatar } from "./UserAvatar";

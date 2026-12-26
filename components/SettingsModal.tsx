@@ -3,7 +3,8 @@
 import { CheckCircle2, Mic, Settings } from "lucide-react";
 import React from "react";
 import { AudioQuality, VoiceMode } from "@/enums";
-import { useSettingsStore, useUIStore } from "@/stores";
+import { useSettingsStore } from "@/stores/useSettingsStore";
+import { useUIStore } from "@/stores/useUIStore";
 import { MotionButton } from "./motion/MotionButton";
 import { MotionModal } from "./motion/MotionModal";
 

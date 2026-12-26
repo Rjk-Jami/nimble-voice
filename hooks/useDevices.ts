@@ -5,8 +5,9 @@ import {
 	buildAudioConstraints,
 	classifyMicError,
 } from "@/lib/media-errors.mjs";
-import { useDeviceStore, useSettingsStore } from "@/stores";
-import { DeviceInfo } from "@/types";
+import { useDeviceStore } from "@/stores/useDeviceStore";
+import { useSettingsStore } from "@/stores/useSettingsStore";
+import { DeviceInfo } from "@/types/device";
 
 export function useDevices() {
 	const {

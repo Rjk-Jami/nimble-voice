@@ -9,9 +9,11 @@ import { apiClient } from "@/lib/axios";
 import { normalizeParticipant, normalizeRoom } from "@/lib/normalize";
 import { socketService } from "@/lib/socket";
 import { CreateRoomInput } from "@/schemas";
-import { useAuthStore, useLobbyStore, useRoomStore } from "@/stores";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { useLobbyStore } from "@/stores/useLobbyStore";
+import { useRoomStore } from "@/stores/useRoomStore";
 import { ensureGuestToken, getStoredAuthToken } from "@/stores/useAuthStore";
-import { VoiceRoom } from "@/types";
+import { VoiceRoom } from "@/types/room";
 import type {
 	PresenceDTO,
 	RoomDeletedDTO,

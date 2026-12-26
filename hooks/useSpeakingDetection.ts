@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSharedAudioContext } from "@/lib/audio-context";
-import { useVoiceStore } from "@/stores";
+import { useVoiceStore } from "@/stores/useVoiceStore";
 
 interface UseSpeakingDetectionOptions {
 	threshold?: number; // volume threshold (0-100)

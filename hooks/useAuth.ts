@@ -1,7 +1,7 @@
 "use client";
 
-import { useAuthStore } from "@/stores";
-import { User } from "@/types";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { User } from "@/types/user";
 
 export function useAuth() {
 	const {

@@ -10,7 +10,9 @@ import {
 } from "@/lib/normalize";
 import { setPresenceAuthenticated } from "@/lib/presence/auth-events";
 import { CreateRoomInput, UserProfileInput } from "@/schemas";
-import { ChatMessage, User, UserStats, VoiceRoom } from "@/types";
+import { ChatMessage } from "@/types/message";
+import { User, UserStats } from "@/types/user";
+import { VoiceRoom } from "@/types/room";
 import { useFetch } from "./useFetch";
 
 /**

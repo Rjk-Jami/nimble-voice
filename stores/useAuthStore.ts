@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { CEFRLevel } from "@/enums";
 import { setPresenceAuthenticated } from "@/lib/presence/auth-events";
-import { User } from "@/types";
+import { User } from "@/types/user";
 
 interface AuthState {
 	user: User | null;

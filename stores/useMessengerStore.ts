@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { MessageType } from "@/enums";
-import { ChatMessage } from "@/types";
+import { ChatMessage } from "@/types/message";
 import { useAuthStore } from "./useAuthStore";
 
 interface MessengerState {

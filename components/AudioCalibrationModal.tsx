@@ -3,9 +3,10 @@
 import { motion } from "framer-motion";
 import { CheckCircle2, Mic, Sliders, Volume2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useDevices } from "@/hooks";
+import { useDevices } from "@/hooks/useDevices";
 import { buildAudioConstraints } from "@/lib/media-errors.mjs";
-import { useSettingsStore, useUIStore } from "@/stores";
+import { useSettingsStore } from "@/stores/useSettingsStore";
+import { useUIStore } from "@/stores/useUIStore";
 import { MotionButton } from "./motion/MotionButton";
 import { MotionModal } from "./motion/MotionModal";
 import { TacticalEqualizer } from "./motion/TacticalEqualizer";

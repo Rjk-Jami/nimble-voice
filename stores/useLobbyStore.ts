@@ -6,7 +6,7 @@ import {
 	reduceApplyRoomUpdated,
 	reduceMergeServerRooms,
 } from "@/lib/lobby-store-core.mjs";
-import { VoiceRoom } from "@/types";
+import { VoiceRoom } from "@/types/room";
 
 export interface LiveStats {
 	onlineCount: number;

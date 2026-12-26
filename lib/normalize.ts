@@ -1,6 +1,8 @@
-import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/env";
+import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/constant";
 import { CEFRLevel, LANGUAGE_FLAGS, Language, RoomStatus } from "@/enums";
-import { ChatMessage, Participant, User, VoiceRoom } from "@/types";
+import { ChatMessage } from "@/types/message";
+import { Participant, VoiceRoom } from "@/types/room";
+import { User } from "@/types/user";
 
 /**
  * Normalizes user objects coming from either the Go backend (snake_case)

@@ -7,8 +7,10 @@ import { classifyMicError, type MicError } from "@/lib/media-errors.mjs";
 import { normalizeParticipant } from "@/lib/normalize";
 import { socketService } from "@/lib/socket";
 import { RemotePeerMedia, webrtcMeshManager } from "@/lib/webrtc";
-import { useAuthStore, useRoomStore, useVoiceStore } from "@/stores";
-import { Participant } from "@/types";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { useRoomStore } from "@/stores/useRoomStore";
+import { useVoiceStore } from "@/stores/useVoiceStore";
+import { Participant } from "@/types/room";
 import type {
 	RoomMemberJoinedDTO,
 	RoomMemberLeftDTO,

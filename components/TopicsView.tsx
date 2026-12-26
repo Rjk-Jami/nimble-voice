@@ -3,9 +3,9 @@
 import { motion } from "framer-motion";
 import { ArrowRight, Lightbulb, Shuffle } from "lucide-react";
 import React, { useState } from "react";
-import { useTopicPromptsApi } from "@/hooks";
+import { useTopicPromptsApi } from "@/hooks/useApi";
 import { TOPIC_PROMPTS } from "@/lib/data";
-import { useUIStore } from "@/stores";
+import { useUIStore } from "@/stores/useUIStore";
 import { MotionButton } from "./motion/MotionButton";
 import { MotionCard } from "./motion/MotionCard";
 import { StaggerContainer, StaggerItem } from "./motion/StaggerList";

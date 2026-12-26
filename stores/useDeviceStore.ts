@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { DeviceInfo } from "@/types";
+import { DeviceInfo } from "@/types/device";
 
 interface DeviceState {
 	audioInputId: string;

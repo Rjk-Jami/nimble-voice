@@ -2,15 +2,13 @@
 
 import { AlertTriangle, Clock, PhoneOff, Users } from "lucide-react";
 import React from "react";
-import { API_PATHS } from "@/constants";
+import { API_PATHS } from "@/constants/apiPaths";
 import { apiClient } from "@/lib/axios";
 import { webrtcMeshManager } from "@/lib/webrtc";
-import {
-	useLobbyStore,
-	useRoomStore,
-	useUIStore,
-	useVoiceStore,
-} from "@/stores";
+import { useLobbyStore } from "@/stores/useLobbyStore";
+import { useRoomStore } from "@/stores/useRoomStore";
+import { useUIStore } from "@/stores/useUIStore";
+import { useVoiceStore } from "@/stores/useVoiceStore";
 import { MotionButton } from "./motion/MotionButton";
 import { MotionModal } from "./motion/MotionModal";
 

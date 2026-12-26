@@ -14,7 +14,8 @@ import { Navbar } from "@/components/Navbar";
 import { ProfileModal } from "@/components/ProfileModal";
 import { SettingsModal } from "@/components/SettingsModal";
 import { TopicsView } from "@/components/TopicsView";
-import { useRoomStore, useUIStore } from "@/stores";
+import { useRoomStore } from "@/stores/useRoomStore";
+import { useUIStore } from "@/stores/useUIStore";
 
 export default function Home() {
 	const currentRoom = useRoomStore((s) => s.currentRoom);

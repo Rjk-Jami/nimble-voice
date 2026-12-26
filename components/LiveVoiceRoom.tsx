@@ -32,18 +32,18 @@ import {
 import React, { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { useMessenger, useSpeakingDetection, useVoiceRoom } from "@/hooks";
+import { useMessenger } from "@/hooks/useMessenger";
+import { useSpeakingDetection } from "@/hooks/useSpeakingDetection";
+import { useVoiceRoom } from "@/hooks/useVoiceRoom";
 import type { MicError } from "@/lib/media-errors.mjs";
 import { socketService } from "@/lib/socket";
 import { webrtcMeshManager } from "@/lib/webrtc";
 import type { WebRTCDiagnosticsSnapshot } from "@/lib/webrtc-diagnostics.mjs";
-import {
-	useAuthStore,
-	useRoomStore,
-	useUIStore,
-	useVoiceStore,
-} from "@/stores";
-import { VoiceRoom } from "@/types";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { useRoomStore } from "@/stores/useRoomStore";
+import { useUIStore } from "@/stores/useUIStore";
+import { useVoiceStore } from "@/stores/useVoiceStore";
+import { VoiceRoom } from "@/types/room";
 import { ImageLightbox } from "./ImageLightbox";
 import {
 	FloatingReactionItem,

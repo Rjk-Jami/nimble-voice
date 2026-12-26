@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/env";
+import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/constant";
 
 export const createRoomSchema = z.object({
 	title: z

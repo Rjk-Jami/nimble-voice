@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { socketService } from "@/lib/socket";
-import { useLobbyStore } from "@/stores";
+import { useLobbyStore } from "@/stores/useLobbyStore";
 
 export function useOnlineLearners() {
 	const onlineCount = useLobbyStore((s) => s.onlineCount);

@@ -3,7 +3,7 @@ import axios, {
 	AxiosResponse,
 	InternalAxiosRequestConfig,
 } from "axios";
-import { ENV } from "@/constants";
+import { ENV } from "@/constants/constant";
 
 export const apiClient = axios.create({
 	baseURL: ENV.API_URL,

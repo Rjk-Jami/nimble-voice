@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { API_PATHS } from "@/constants";
+import { API_PATHS } from "@/constants/apiPaths";
 import { MessageType } from "@/enums";
 import { apiClient } from "@/lib/axios";
 import { normalizeMessage, normalizeReactions } from "@/lib/normalize";
 import { socketService } from "@/lib/socket";
-import { useAuthStore, useMessengerStore } from "@/stores";
-import { ChatMessage } from "@/types";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { useMessengerStore } from "@/stores/useMessengerStore";
+import { ChatMessage } from "@/types/message";
 import type { ChatMessageDTO, ChatReactionUpdatedDTO } from "@/types/socket";
 
 function generateClientMessageId(): string {

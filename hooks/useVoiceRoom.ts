@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { API_PATHS } from "@/constants";
+import { API_PATHS } from "@/constants/apiPaths";
 import { apiClient } from "@/lib/axios";
 import { webrtcMeshManager } from "@/lib/webrtc";
-import { useLobbyStore, useRoomStore, useVoiceStore } from "@/stores";
-import { VoiceRoom } from "@/types";
+import { useLobbyStore } from "@/stores/useLobbyStore";
+import { useRoomStore } from "@/stores/useRoomStore";
+import { useVoiceStore } from "@/stores/useVoiceStore";
+import { VoiceRoom } from "@/types/room";
 import { useWebRTC } from "./useWebRTC";
 
 export function useVoiceRoom(room: VoiceRoom | null) {

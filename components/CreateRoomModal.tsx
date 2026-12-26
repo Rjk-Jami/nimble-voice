@@ -3,11 +3,11 @@
 import { PlusCircle, Radio, Sparkles } from "lucide-react";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
-import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/env";
+import { ROOM_DEFAULT_MAX_PARTICIPANTS } from "@/constants/constant";
 import { CEFRLevel, LANGUAGE_FLAGS, Language } from "@/enums";
-import { useRooms } from "@/hooks";
+import { useRooms } from "@/hooks/useRooms";
 import { CreateRoomInput, createRoomSchema } from "@/schemas";
-import { useUIStore } from "@/stores";
+import { useUIStore } from "@/stores/useUIStore";
 import { MotionButton } from "./motion/MotionButton";
 import { MotionModal } from "./motion/MotionModal";
 
